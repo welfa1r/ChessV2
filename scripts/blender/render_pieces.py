@@ -24,38 +24,18 @@ SIZE = 256
 ORTHO = 0.31  # misma escala para todas las piezas: se conservan las alturas relativas
 
 
-def srgb_to_linear(c):
-    return c / 12.92 if c <= 0.04045 else ((c + 0.055) / 1.055) ** 2.4
-
-
-def hex_rgba(h, mul=1.0):
-    h = h.lstrip("#")
-    return tuple(srgb_to_linear(int(h[i:i + 2], 16) / 255) * mul for i in (0, 2, 4)) + (1.0,)
-
+# Materiales, cielo, luces y franjas de reflejo compartidos con la escena de Blender abierta.
+import os
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import epic_look as look
 
 bpy.ops.wm.read_factory_settings(use_empty=True)
 bpy.ops.import_scene.gltf(filepath=GLB)
 sc = bpy.context.scene
 
-# --- Materiales ---
-def principled(name):
-    m = bpy.data.materials.new(name)
-    m.use_nodes = True
-    return m, m.node_tree.nodes["Principled BSDF"]
-
-felt, fb = principled("gold_base")  # peana dorada, común a los cuatro reinos
-fb.inputs["Base Color"].default_value = hex_rgba("#c29a5b")
-fb.inputs["Metallic"].default_value = 1.0
-fb.inputs["Roughness"].default_value = 0.3
-
-body_mats = {}
-for cname, hx in COLORS.items():
-    m, b = principled("body_" + cname)
-    b.inputs["Base Color"].default_value = hex_rgba(hx)
-    b.inputs["Roughness"].default_value = 0.32
-    b.inputs["Coat Weight"].default_value = 0.6
-    b.inputs["Coat Roughness"].default_value = 0.08
-    body_mats[cname] = m
+# --- Materiales: laca con degradado y vetas, peana oscura con filo plateado ---
+felt = look.base_material()
+body_mats = {cname: look.body_material("Laca_" + cname, hx) for cname, hx in COLORS.items()}
 
 # --- Separar las piezas elegidas y llevarlas al origen ---
 groups = {}
@@ -88,25 +68,15 @@ def aim_camera(target):
     cam.rotation_euler = (target - cam.location).to_track_quat("-Z", "Y").to_euler()
 
 
-# --- Luces: clave cálida, relleno frío y contraluz dorado para el brillo épico ---
-def light(name, kind, energy, loc, size=1.0, color=(1, 1, 1)):
-    d = bpy.data.lights.new(name, kind)
-    d.energy = energy
-    d.color = color
-    if kind == "AREA":
-        d.size = size
-    o = bpy.data.objects.new(name, d)
-    o.location = loc
-    sc.collection.objects.link(o)
-    o.rotation_euler = (Vector((0, 0, 0.12)) - Vector(loc)).to_track_quat("-Z", "Y").to_euler()
-    return o
-
-light("key", "AREA", 60, (-1.2, -1.6, 1.6), 1.2, (1.0, 0.92, 0.8))
-light("fill", "AREA", 18, (1.6, -1.0, 0.6), 2.0, (0.75, 0.82, 1.0))
-light("rim", "AREA", 90, (0.6, 1.4, 1.0), 0.8, (1.0, 0.85, 0.55))
-
-sc.world = bpy.data.worlds.new("w")
-sc.world.color = (0.02, 0.025, 0.04)
+# --- Luz y reflejos como la presentación original: cielo en degradado, clave cálida,
+# contraluz del color del reino + contraluz blanco, franjas emisivas y suelo del color del reino ---
+look.world_gradient(sc)
+rims = look.lights(sc)
+look.softboxes(sc, "#d64545")
+rim_color = bpy.data.objects["Contraluz_izq"].data
+glow_emission = bpy.data.materials["Suelo_reino"].node_tree.nodes["Emission"]
+look.color_management(sc)
+sc.eevee.use_raytracing = True
 sc.render.engine = "BLENDER_EEVEE"
 sc.eevee.taa_render_samples = 64
 sc.render.film_transparent = True
@@ -114,8 +84,6 @@ sc.render.resolution_x = sc.render.resolution_y = SIZE
 sc.render.image_settings.file_format = "WEBP"
 sc.render.image_settings.color_mode = "RGBA"
 sc.render.image_settings.quality = 88
-sc.view_settings.view_transform = "AgX"
-sc.view_settings.look = "AgX - Medium High Contrast"
 
 for t, (meshes, origin, minz) in groups.items():
     if ONLY and t != ONLY:
@@ -126,6 +94,8 @@ for t, (meshes, origin, minz) in groups.items():
     target = Vector((origin.x, origin.y, minz + ORTHO / 2 - 0.02))
     aim_camera(target)
     for cname, mat in body_mats.items():
+        rim_color.color = look.hex_rgba(COLORS[cname])[:3]
+        glow_emission.inputs[0].default_value = look.hex_rgba(COLORS[cname], 0.9)
         for m in meshes:
             is_base = m.dimensions.z < 0.03
             m.data.materials.clear()
