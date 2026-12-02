@@ -1,48 +1,158 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { useState } from "react";
+import { useEffect, useState } from "react";
+import Starfield from "@/components/menu/Starfield";
+import { isMuted, setMuted, sfx, unlockAudio } from "@/components/fx/sfx";
+import { preloadVoices, speak } from "@/components/fx/voice";
+
+type Phase = "gate" | "intro" | "menu";
+
+const KINGS = [
+  { color: "#d64545", name: "Rojo" },
+  { color: "#3b6fd6", name: "Azul" },
+  { color: "#d6b21f", name: "Amarillo" },
+  { color: "#2f9e5a", name: "Verde" },
+];
 
 export default function Home() {
   const router = useRouter();
+  const [phase, setPhase] = useState<Phase>("gate");
   const [busy, setBusy] = useState(false);
   const [code, setCode] = useState("");
+  const [rules, setRules] = useState(false);
+  const [muted, setMutedState] = useState(false);
+
+  useEffect(() => {
+    setMutedState(isMuted());
+    preloadVoices();
+    // Si ya viste la intro en esta pestaña, vamos directos al menú.
+    try {
+      if (sessionStorage.getItem("chess2-intro") === "1") setPhase("menu");
+    } catch {}
+  }, []);
+
+  function enter() {
+    unlockAudio();
+    setPhase("intro");
+    try {
+      sessionStorage.setItem("chess2-intro", "1");
+    } catch {}
+    sfx.start();
+    setTimeout(() => speak("welcome"), 500);
+    setTimeout(() => setPhase((p) => (p === "intro" ? "menu" : p)), 7600);
+  }
 
   async function create() {
+    unlockAudio();
+    sfx.click();
     setBusy(true);
+    speak("start");
     const res = await fetch("/api/rooms", { method: "POST" });
     const { id } = await res.json();
     router.push(`/room/${id}`);
   }
 
   return (
-    <main className="home">
-      <h1>Chess 2</h1>
-      <p className="sub">Ajedrez para 4 jugadores en línea. Crea una sala y comparte el enlace con tus amigos.</p>
-      <button className="primary" onClick={create} disabled={busy}>
-        {busy ? "Creando…" : "Crear sala"}
-      </button>
-      <form
-        className="join"
-        onSubmit={(e) => {
-          e.preventDefault();
-          const id = code.trim().split("/").pop();
-          if (id) router.push(`/room/${id}`);
+    <main className={`menu phase-${phase}`} onPointerDown={unlockAudio}>
+      <Starfield />
+      <div className="beams" aria-hidden>
+        {KINGS.map((k, i) => (
+          <span key={i} style={{ "--c": k.color, "--r": `${i * 90 + 45}deg` } as React.CSSProperties} />
+        ))}
+      </div>
+
+      <button
+        className="mute menuMute"
+        title={muted ? "Activar sonido" : "Silenciar"}
+        onClick={() => {
+          setMuted(!muted);
+          setMutedState(!muted);
         }}
       >
-        <input placeholder="Código o enlace de una sala" value={code} onChange={(e) => setCode(e.target.value)} />
-        <button type="submit">Entrar</button>
-      </form>
-      <section className="rules">
-        <h2>Reglas rápidas</h2>
-        <ul>
-          <li>Tablero en cruz de 14×14. Juegan Rojo, Azul, Amarillo y Verde, en ese orden.</li>
-          <li>Las piezas se mueven como en el ajedrez normal. Al llegar al centro del tablero, los peones coronan: eliges dama, torre, alfil o caballo.</li>
-          <li>Si te dan jaque mate o te quedas sin jugadas, quedas eliminado y tus piezas desaparecen.</li>
-          <li>Si te capturan el rey (por un jaque que no pudiste parar a tiempo), también quedas eliminado.</li>
-          <li>Gana el último jugador que quede en pie.</li>
-        </ul>
-      </section>
+        {muted ? "🔇" : "🔊"}
+      </button>
+
+      {phase === "gate" && (
+        <button className="gate" onClick={enter}>
+          <span className="gateCrown">♚</span>
+          <span className="gateText">Pulsa para entrar</span>
+        </button>
+      )}
+
+      {phase !== "gate" && (
+        <section className="hero" onClick={() => phase === "intro" && setPhase("menu")}>
+          <div className="orbit" aria-hidden>
+            {KINGS.map((k, i) => (
+              <span key={i} className="orbitKing" style={{ color: k.color, "--i": i } as React.CSSProperties}>
+                ♚
+              </span>
+            ))}
+          </div>
+          <h1 className="title">
+            <span className="titleMain">CHESS</span>
+            <span className="titleTwo">2</span>
+          </h1>
+          <p className="tagline">
+            <span>Cuatro reinos.</span> <span>Un solo trono.</span>
+          </p>
+          {phase === "intro" && <p className="skip">Pulsa para saltar</p>}
+        </section>
+      )}
+
+      {phase === "menu" && (
+        <nav className="menuPanel">
+          <button className="bigBtn" onClick={create} disabled={busy} onMouseEnter={() => sfx.click()}>
+            <span>⚔</span> {busy ? "Abriendo sala…" : "Crear partida"}
+          </button>
+          <form
+            className="joinRow"
+            onSubmit={(e) => {
+              e.preventDefault();
+              const id = code.trim().split("/").pop();
+              if (id) {
+                sfx.click();
+                router.push(`/room/${id}`);
+              }
+            }}
+          >
+            <input placeholder="Código o enlace de una sala" value={code} onChange={(e) => setCode(e.target.value)} />
+            <button type="submit" className="midBtn">
+              Unirse
+            </button>
+          </form>
+          <button
+            className="ghostBtn"
+            onClick={() => {
+              sfx.click();
+              setRules(!rules);
+            }}
+          >
+            {rules ? "Cerrar reglas" : "Cómo se juega"}
+          </button>
+
+          {rules && (
+            <section className="rulesCard">
+              <ul>
+                <li>Tablero en cruz de 14×14. Juegan Rojo, Azul, Amarillo y Verde, en ese orden.</li>
+                <li>Las piezas se mueven como en el ajedrez normal.</li>
+                <li>Al llegar al centro del tablero, los peones coronan: eliges dama, torre, alfil o caballo.</li>
+                <li>Jaque mate o sin jugadas: quedas eliminado y tus piezas desaparecen.</li>
+                <li>Si te capturan el rey, también quedas eliminado.</li>
+                <li>Gana el último reino en pie.</li>
+              </ul>
+            </section>
+          )}
+
+          <div className="kingdoms">
+            {KINGS.map((k) => (
+              <span key={k.name} style={{ "--c": k.color } as React.CSSProperties}>
+                ♚ {k.name}
+              </span>
+            ))}
+          </div>
+        </nav>
+      )}
     </main>
   );
 }

@@ -8,6 +8,7 @@ import { useEffect, useRef, useState } from "react";
 import { PLAYER_COLORS, PLAYER_NAMES, Piece, Player, Sq, inCheck } from "@/lib/chess4";
 import type { PublicRoom } from "@/lib/rooms";
 import { sfx } from "./sfx";
+import { speak } from "./voice";
 import type { CinematicEvent } from "./cinematics/types";
 
 export interface SlideFx {
@@ -65,6 +66,7 @@ export function useGameFx(room: PublicRoom | null): GameFx {
     // Empieza la partida.
     if (before.status === "lobby" && room.status === "playing" && room.game) {
       sfx.start();
+      setTimeout(() => speak("start"), 300);
       next.intro = k;
       next.banner = { key: k, text: "¡A jugar!", color: "#ffffff", kind: "start" };
       next.cinematic = { key: k, kind: "start", color: "#ffffff" };
@@ -114,6 +116,7 @@ export function useGameFx(room: PublicRoom | null): GameFx {
         sound = () => {
           prevSound();
           setTimeout(sfx.promote, 120);
+          setTimeout(() => speak("promote"), 350);
         };
         next.banner = { key: k, text: "¡Coronación!", color: PLAYER_COLORS[mover.o], kind: "promo" };
         next.cinematic = { key: k, kind: "promotion", to: after.t, by: mover.o, at: lm.to, color: PLAYER_COLORS[mover.o] };
@@ -127,6 +130,7 @@ export function useGameFx(room: PublicRoom | null): GameFx {
     );
     if (checked.length) {
       setTimeout(sfx.check, 150);
+      setTimeout(() => speak("check"), 250);
       const who = checked[0];
       next.cinematic ??= { key: k, kind: "check", target: who, color: PLAYER_COLORS[who] };
       next.banner = {
@@ -149,6 +153,7 @@ export function useGameFx(room: PublicRoom | null): GameFx {
       next.ghosts = { key: k, pieces };
       next.shake = k;
       setTimeout(sfx.eliminated, 250);
+      setTimeout(() => speak("eliminated"), 500);
       next.cinematic = { key: k, kind: "eliminated", player: out[0], color: PLAYER_COLORS[out[0]] };
       next.banner = {
         key: k,
@@ -161,6 +166,7 @@ export function useGameFx(room: PublicRoom | null): GameFx {
     // Victoria.
     if (g0.winner === null && g1.winner !== null) {
       setTimeout(sfx.win, 600);
+      setTimeout(() => speak("win"), 1900);
       next.confetti = { key: k, color: PLAYER_COLORS[g1.winner] };
       next.cinematic = { key: k, kind: "win", player: g1.winner, color: PLAYER_COLORS[g1.winner] };
       next.banner = {

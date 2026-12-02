@@ -1,14 +1,17 @@
 import type { Metadata } from "next";
+import { Cinzel } from "next/font/google";
 import "./globals.css";
+
+const cinzel = Cinzel({ subsets: ["latin"], weight: ["700", "900"], variable: "--font-epic" });
 
 export const metadata: Metadata = {
   title: "Chess 2 · Ajedrez a 4",
-  description: "Ajedrez para 4 jugadores en línea",
+  description: "Ajedrez para 4 jugadores en línea. Cuatro reinos. Un solo trono.",
 };
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
-    <html lang="es">
+    <html lang="es" className={cinzel.variable}>
       <body>{children}</body>
     </html>
   );

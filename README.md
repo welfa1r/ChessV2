@@ -16,6 +16,12 @@ Hecho con **Next.js 16 + TypeScript**, listo para desplegar en **Vercel**.
 - Gana el último jugador que quede.
 - El anfitrión (el primero que se sienta) puede empezar con 2, 3 o 4 jugadores. Los puestos vacíos no juegan.
 
+## Menú, sonido y voces
+
+- La portada (`app/page.tsx`) tiene una intro animada: "Pulsa para entrar", título que cae con el locutor y después el menú. Se ve una vez por pestaña; luego entra directa al menú.
+- Efectos de sonido sintetizados en `components/fx/sfx.ts` y voces del locutor en `components/fx/voice.ts`.
+- Las voces son MP3 generados con ElevenLabs (voz "Rogelio") y están en `public/voices/`: `welcome`, `start`, `check`, `promote`, `eliminated`, `win`. Para cambiar una, sustituye el archivo con el mismo nombre.
+
 ## Desarrollo en local
 
 ```bash
