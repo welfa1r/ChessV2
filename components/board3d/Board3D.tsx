@@ -416,7 +416,7 @@ export default function Board3D(props: Board3DProps) {
     let camTween: Tween | null = null;
     const sph = new THREE.Spherical(24, 0.72, 0);
     function fixedPose(v: Player) {
-      return new THREE.Spherical(25, 0.66, HOME_ANGLE[v]);
+      return new THREE.Spherical(25, 0.56, HOME_ANGLE[v]);
     }
     function flyTo(target: THREE.Spherical, dur = 0.9) {
       const from = new THREE.Spherical().setFromVector3(camera.position.clone().sub(controls.target));
@@ -443,17 +443,25 @@ export default function Board3D(props: Board3DProps) {
       const rect = renderer.domElement.getBoundingClientRect();
       ptr.set(((e.clientX - rect.left) / rect.width) * 2 - 1, -((e.clientY - rect.top) / rect.height) * 2 + 1);
       ray.setFromCamera(ptr, camera);
-      // Primero las piezas (son altas), luego el plano del tablero
+      // Casilla bajo el puntero en el plano del tablero
+      const p = new THREE.Vector3();
+      let planeSq: Sq | null = null;
+      if (ray.ray.intersectPlane(plane, p)) {
+        const sq = { r: Math.round(p.z + H), c: Math.round(p.x + H) };
+        if (onBoard(sq.r, sq.c)) planeSq = sq;
+      }
+      // Si en esa casilla hay pieza o es una jugada posible, manda la casilla: así se puede
+      // pinchar la base de una pieza aunque otra más alta, delante, la tape en parte.
+      const pr = propsRef.current;
+      if (planeSq && (pr.board[planeSq.r]?.[planeSq.c] || pr.targets.some((t) => t.r === planeSq!.r && t.c === planeSq!.c))) return planeSq;
+      // Si no, la pieza que haya bajo el puntero (por ejemplo al pinchar en su cabeza)
       const hit = ray.intersectObjects(pieceLayer.children, true)[0];
       if (hit) {
         let o: THREE.Object3D | null = hit.object;
         while (o && o.parent !== pieceLayer) o = o.parent;
         for (const [k, v] of pieces) if (v.root === o) return { r: Math.floor(k / SIZE), c: k % SIZE };
       }
-      const p = new THREE.Vector3();
-      if (!ray.ray.intersectPlane(plane, p)) return null;
-      const sq = { r: Math.round(p.z + H), c: Math.round(p.x + H) };
-      return onBoard(sq.r, sq.c) ? sq : null;
+      return planeSq;
     }
     const el = renderer.domElement;
     const onDown = (e: PointerEvent) => (down = { x: e.clientX, y: e.clientY });
