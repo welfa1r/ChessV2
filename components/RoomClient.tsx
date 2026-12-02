@@ -1,0 +1,279 @@
+"use client";
+
+import { useCallback, useEffect, useMemo, useState } from "react";
+import {
+  Move,
+  PLAYER_COLORS,
+  PLAYER_NAMES,
+  Player,
+  SIZE,
+  Sq,
+  findKing,
+  inCheck,
+  legalMovesFrom,
+  onBoard,
+  rotateCW,
+} from "@/lib/chess4";
+import type { PublicRoom } from "@/lib/rooms";
+
+const GLYPH: Record<string, string> = { K: "♚", Q: "♛", R: "♜", B: "♝", N: "♞", P: "♟" };
+const POLL_MS = 1000;
+
+function getToken(): string {
+  try {
+    let t = localStorage.getItem("chess2-token");
+    if (!t) {
+      t = crypto.randomUUID();
+      localStorage.setItem("chess2-token", t);
+    }
+    return t;
+  } catch {
+    return (globalThis as { __t?: string }).__t ??= crypto.randomUUID();
+  }
+}
+
+export default function RoomClient({ id }: { id: string }) {
+  const [token, setToken] = useState<string | null>(null);
+  const [room, setRoom] = useState<PublicRoom | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [name, setName] = useState("");
+  const [selected, setSelected] = useState<Sq | null>(null);
+  const [copied, setCopied] = useState(false);
+
+  useEffect(() => {
+    setToken(getToken());
+    try {
+      setName(localStorage.getItem("chess2-name") ?? "");
+    } catch {}
+  }, []);
+
+  const refresh = useCallback(async () => {
+    if (!token) return;
+    const res = await fetch(`/api/rooms/${id}`, { headers: { "x-player-token": token }, cache: "no-store" });
+    const data = await res.json();
+    if (!res.ok) {
+      setError(data.error);
+      return;
+    }
+    setRoom((prev) => (prev && prev.version === data.version ? prev : data));
+  }, [id, token]);
+
+  useEffect(() => {
+    refresh();
+    const t = setInterval(refresh, POLL_MS);
+    return () => clearInterval(t);
+  }, [refresh]);
+
+  async function act(body: object) {
+    if (!token) return;
+    setError(null);
+    const res = await fetch(`/api/rooms/${id}`, {
+      method: "POST",
+      headers: { "x-player-token": token, "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    });
+    const data = await res.json();
+    if (!res.ok) setError(data.error);
+    else setRoom(data);
+  }
+
+  const game = room?.game ?? null;
+  const you = room?.you ?? null;
+  const view = you ?? 0;
+  const myTurn = !!game && you !== null && game.turn === you && game.winner === null && room?.status === "playing";
+
+  const targets = useMemo(() => {
+    if (!game || !selected || !myTurn) return [];
+    return legalMovesFrom(game.board, selected, game.alive);
+  }, [game, selected, myTurn]);
+
+  const checkedKings = useMemo(() => {
+    if (!game) return [];
+    return ([0, 1, 2, 3] as Player[])
+      .filter((p) => game.alive[p] && inCheck(game.board, p, game.alive))
+      .map((p) => findKing(game.board, p)!)
+      .filter(Boolean);
+  }, [game]);
+
+  function clickSquare(sq: Sq) {
+    if (!game || !myTurn) return;
+    const piece = game.board[sq.r][sq.c];
+    if (selected && targets.some((t) => t.r === sq.r && t.c === sq.c)) {
+      const move: Move = { from: selected, to: sq };
+      setSelected(null);
+      act({ action: "move", move });
+      return;
+    }
+    if (piece && piece.o === you) setSelected(sq);
+    else setSelected(null);
+  }
+
+  if (error && !room) {
+    return (
+      <main className="home">
+        <h1>Chess 2</h1>
+        <p className="error">{error}</p>
+        <a href="/">Volver al inicio</a>
+      </main>
+    );
+  }
+  if (!room) return <main className="home">Cargando sala…</main>;
+
+  const link = typeof window !== "undefined" ? window.location.href : "";
+  const seatedCount = room.seats.filter(Boolean).length;
+
+  return (
+    <main className="room">
+      <header className="bar">
+        <a href="/" className="logo">Chess 2</a>
+        <span className="code">Sala {room.id}</span>
+        <button
+          onClick={() => {
+            navigator.clipboard?.writeText(link);
+            setCopied(true);
+            setTimeout(() => setCopied(false), 1500);
+          }}
+        >
+          {copied ? "¡Copiado!" : "Copiar enlace"}
+        </button>
+      </header>
+
+      <div className="layout">
+        <section className="boardWrap">
+          {game ? (
+            <div className="board" style={{ gridTemplateColumns: `repeat(${SIZE}, 1fr)` }}>
+              {Array.from({ length: SIZE * SIZE }, (_, i) => {
+                const display = { r: Math.floor(i / SIZE), c: i % SIZE };
+                const sq = rotateCW(display, view);
+                if (!onBoard(sq.r, sq.c)) return <div key={i} className="void" />;
+                const piece = game.board[sq.r][sq.c];
+                const dark = (sq.r + sq.c) % 2 === 1;
+                const isSel = selected?.r === sq.r && selected?.c === sq.c;
+                const isTarget = targets.some((t) => t.r === sq.r && t.c === sq.c);
+                const lm = game.lastMove;
+                const isLast = !!lm && ((lm.from.r === sq.r && lm.from.c === sq.c) || (lm.to.r === sq.r && lm.to.c === sq.c));
+                const isCheck = checkedKings.some((k) => k.r === sq.r && k.c === sq.c);
+                const cls = ["sq", dark ? "dark" : "light", isSel && "sel", isLast && "last", isCheck && "check"]
+                  .filter(Boolean)
+                  .join(" ");
+                return (
+                  <button key={i} className={cls} onClick={() => clickSquare(sq)} aria-label={`${sq.r},${sq.c}`}>
+                    {piece && (
+                      <span className="piece" style={{ color: PLAYER_COLORS[piece.o] }}>
+                        {GLYPH[piece.t]}
+                      </span>
+                    )}
+                    {isTarget && <span className={piece ? "ring" : "dot"} />}
+                  </button>
+                );
+              })}
+            </div>
+          ) : (
+            <div className="lobbyNote">
+              <p>Esperando jugadores ({seatedCount}/4).</p>
+              <p>Comparte el enlace de la sala. El anfitrión puede empezar con 2, 3 o 4 jugadores.</p>
+            </div>
+          )}
+        </section>
+
+        <aside className="side">
+          {game && (
+            <div className="status">
+              {game.winner !== null ? (
+                <strong style={{ color: PLAYER_COLORS[game.winner] }}>
+                  ¡Gana {room.seats[game.winner]?.name ?? PLAYER_NAMES[game.winner]}!
+                </strong>
+              ) : myTurn ? (
+                <strong>Te toca mover</strong>
+              ) : (
+                <span>
+                  Turno de{" "}
+                  <strong style={{ color: PLAYER_COLORS[game.turn] }}>
+                    {room.seats[game.turn]?.name ?? PLAYER_NAMES[game.turn]}
+                  </strong>
+                </span>
+              )}
+            </div>
+          )}
+
+          <ul className="seats">
+            {room.seats.map((s, i) => {
+              const out = game && !game.alive[i];
+              const active = game && game.turn === i && game.winner === null;
+              return (
+                <li key={i} className={[out && "out", active && "active"].filter(Boolean).join(" ")}>
+                  <span className="swatch" style={{ background: PLAYER_COLORS[i] }} />
+                  <span className="seatName">
+                    {s ? s.name : <em>Libre</em>}
+                    {you === i && " (tú)"}
+                  </span>
+                  <span className="seatColor">{PLAYER_NAMES[i]}</span>
+                  {!s && you === null && room.status === "lobby" && (
+                    <button onClick={() => act({ action: "join", name: name || "Jugador", seat: i })}>Sentarse</button>
+                  )}
+                </li>
+              );
+            })}
+          </ul>
+
+          {room.status === "lobby" && (
+            <div className="controls">
+              <input
+                placeholder="Tu nombre"
+                value={name}
+                maxLength={20}
+                onChange={(e) => {
+                  setName(e.target.value);
+                  try {
+                    localStorage.setItem("chess2-name", e.target.value);
+                  } catch {}
+                }}
+              />
+              {you === null ? (
+                <button className="primary" onClick={() => act({ action: "join", name: name || "Jugador" })}>
+                  Unirse
+                </button>
+              ) : (
+                <>
+                  <button onClick={() => act({ action: "join", name: name || "Jugador" })}>Cambiar nombre</button>
+                  <button onClick={() => act({ action: "leave" })}>Levantarse</button>
+                </>
+              )}
+              {room.isHost && (
+                <button className="primary" disabled={seatedCount < 2} onClick={() => act({ action: "start" })}>
+                  Empezar partida
+                </button>
+              )}
+            </div>
+          )}
+
+          {room.status === "playing" && you !== null && game?.alive[you] && (
+            <div className="controls">
+              <button onClick={() => act({ action: "resign" })}>Abandonar</button>
+            </div>
+          )}
+          {room.status === "finished" && room.isHost && (
+            <div className="controls">
+              <button className="primary" onClick={() => act({ action: "rematch" })}>
+                Volver a la sala
+              </button>
+            </div>
+          )}
+
+          {error && <p className="error">{error}</p>}
+
+          {game && (
+            <ol className="log">
+              {game.log
+                .slice()
+                .reverse()
+                .map((l, i) => (
+                  <li key={i}>{l}</li>
+                ))}
+            </ol>
+          )}
+        </aside>
+      </div>
+    </main>
+  );
+}
