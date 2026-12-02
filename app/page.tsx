@@ -3,6 +3,7 @@
 import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import Starfield from "@/components/menu/Starfield";
+import BoardIntro from "@/components/menu/BoardIntro";
 import { isMuted, setMuted, sfx, unlockAudio } from "@/components/fx/sfx";
 import { preloadVoices, speak } from "@/components/fx/voice";
 
@@ -39,8 +40,9 @@ export default function Home() {
       sessionStorage.setItem("chess2-intro", "1");
     } catch {}
     sfx.start();
-    setTimeout(() => speak("welcome"), 500);
-    setTimeout(() => setPhase((p) => (p === "intro" ? "menu" : p)), 7600);
+    // Narrador: "Cuatro reinos. Un solo trono. Solo uno quedará en pie." mientras llegan los ejércitos.
+    setTimeout(() => speak("welcome"), 300);
+    setTimeout(() => setPhase((p) => (p === "intro" ? "menu" : p)), 6400);
   }
 
   async function create() {
@@ -54,18 +56,24 @@ export default function Home() {
   }
 
   return (
-    <main className={`menu phase-${phase}`} onPointerDown={unlockAudio}>
+    <main
+      className={`menu phase-${phase}`}
+      onPointerDown={unlockAudio}
+      onClick={() => phase === "intro" && setPhase("menu")}
+    >
       <Starfield />
       <div className="beams" aria-hidden>
         {KINGS.map((k, i) => (
           <span key={i} style={{ "--c": k.color, "--r": `${i * 90 + 45}deg` } as React.CSSProperties} />
         ))}
       </div>
+      <BoardIntro mode={phase} />
 
       <button
         className="mute menuMute"
         title={muted ? "Activar sonido" : "Silenciar"}
-        onClick={() => {
+        onClick={(e) => {
+          e.stopPropagation();
           setMuted(!muted);
           setMutedState(!muted);
         }}
@@ -81,14 +89,7 @@ export default function Home() {
       )}
 
       {phase !== "gate" && (
-        <section className="hero" onClick={() => phase === "intro" && setPhase("menu")}>
-          <div className="orbit" aria-hidden>
-            {KINGS.map((k, i) => (
-              <span key={i} className="orbitKing" style={{ color: k.color, "--i": i } as React.CSSProperties}>
-                ♚
-              </span>
-            ))}
-          </div>
+        <section className="hero">
           <h1 className="title">
             <span className="titleMain">CHESS</span>
             <span className="titleTwo">2</span>
