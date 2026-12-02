@@ -22,8 +22,8 @@ import { Banner, Burst, Confetti } from "./fx/Effects";
 import { CinematicLayer } from "./fx/cinematics/CinematicLayer";
 import { isMuted, setMuted, sfx, unlockAudio } from "./fx/sfx";
 import { useGameFx } from "./fx/useGameFx";
+import PieceSprite from "./PieceSprite";
 
-const GLYPH: Record<string, string> = { K: "♚", Q: "♛", R: "♜", B: "♝", N: "♞", P: "♟" };
 const POLL_MS = 1000;
 
 function getToken(): string {
@@ -235,12 +235,12 @@ export default function RoomClient({ id }: { id: string }) {
                         className={["piece", slide && "slide", piece.o === you && myTurn && "mine"].filter(Boolean).join(" ")}
                         style={{ color: PLAYER_COLORS[piece.o], "--i": i % 37, ...slideStyle } as React.CSSProperties}
                       >
-                        {GLYPH[piece.t]}
+                        <PieceSprite owner={piece.o} type={piece.t} />
                       </span>
                     )}
                     {ghost && (
                       <span key={`g${fx.ghosts!.key}`} className="piece ghost" style={{ color: PLAYER_COLORS[ghost.piece.o] }}>
-                        {GLYPH[ghost.piece.t]}
+                        <PieceSprite owner={ghost.piece.o} type={ghost.piece.t} />
                       </span>
                     )}
                     {burst && <Burst key={burst.key} color={burst.color} />}
@@ -359,7 +359,7 @@ export default function RoomClient({ id }: { id: string }) {
                     }}
                   >
                     <span className="piece" style={{ color: PLAYER_COLORS[you] }}>
-                      {GLYPH[t]}
+                      <PieceSprite owner={you} type={t} />
                     </span>
                   </button>
                 ))}

@@ -2,9 +2,8 @@
 
 import { useMemo } from "react";
 import { initialBoard, onBoard, PLAYER_COLORS, SIZE } from "@/lib/chess4";
+import { pieceSrc } from "@/components/PieceSprite";
 import "./boardIntro.css";
-
-const GLYPH: Record<string, string> = { K: "♚", Q: "♛", R: "♜", B: "♝", N: "♞", P: "♟" };
 
 // Escena de la intro: el tablero en cruz en perspectiva. Los cuatro ejércitos
 // entran por turnos (Rojo, Azul, Amarillo, Verde) y el trono del centro se enciende.
@@ -29,7 +28,7 @@ export default function BoardIntro({ mode }: { mode: "gate" | "intro" | "menu" }
                 className="biPiece"
                 style={{ color: PLAYER_COLORS[piece.o], "--army": piece.o, "--n": seq[piece.o]++ } as React.CSSProperties}
               >
-                {GLYPH[piece.t]}
+                <img src={pieceSrc(piece.o, piece.t)} alt="" draggable={false} />
               </span>
             )}
           </div>,

@@ -49,6 +49,15 @@
   text-shadow: 0 0 2px #000, 0 2px 0 rgba(0, 0, 0, 0.6), 0 0 14px currentColor;
 }
 
+/* Sprites renderizados en Blender: más anchos que la casilla y apoyados en ella. */
+.biPiece img {
+  width: 170%;
+  max-width: none;
+  margin-bottom: -8%;
+  user-select: none;
+  filter: drop-shadow(0 0 5px currentColor) drop-shadow(0 4px 3px rgba(0, 0, 0, 0.65));
+}
+
 .biThrone {
   background: #b8913f;
   box-shadow: 0 0 40px 6px rgba(243, 201, 105, 0.55);
@@ -91,7 +100,6 @@
 
 @keyframes biRise {
   from {
-    opacity: 0.3;
     transform: translateY(16vh) rotateX(68deg) scale(0.9);
   }
   to {
@@ -104,16 +112,13 @@
   from {
     opacity: 0;
     transform: rotateX(calc(var(--tilt) * -1)) translateY(-260%) scale(1.4);
-    filter: brightness(2.2);
   }
   70% {
     opacity: 1;
-    filter: brightness(1.6);
   }
   to {
     opacity: 1;
     transform: rotateX(calc(var(--tilt) * -1)) translateY(0) scale(1);
-    filter: brightness(1);
   }
 }
 
