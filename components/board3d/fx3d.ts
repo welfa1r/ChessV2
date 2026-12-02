@@ -62,16 +62,55 @@ export class Fx3D {
   trauma = 0;
   exposureKick = 0;
 
-  constructor(private scene: THREE.Scene) {}
+  private lights: THREE.PointLight[] = [];
+  private nextLight = 0;
+  private parts: { update: (dt: number) => boolean; dispose: () => void; points: THREE.Object3D }[] = [];
 
-  private add(u: Upd) {
+  constructor(private scene: THREE.Scene) {
+    // Pool fijo de luces: añadir o quitar luces obliga a recompilar los shaders (tirones de 300 ms).
+    for (let i = 0; i < 4; i++) {
+      const l = new THREE.PointLight(0xffffff, 0, 14, 1.6);
+      scene.add(l);
+      this.lights.push(l);
+    }
+  }
+
+  // Sistema de partículas en GPU (GpuParticles u otro con la misma forma).
+  particles(p: { update: (dt: number) => boolean; dispose: () => void; points: THREE.Object3D }) {
+    this.scene.add(p.points);
+    this.add((dt) => {
+      if (p.update(dt)) return true;
+      this.scene.remove(p.points);
+      p.dispose();
+      return false;
+    });
+  }
+
+  // Cualquier cosa con update/dispose que viva en la escena (esquirlas, etc.).
+  object(o: THREE.Object3D, update: (dt: number) => boolean, dispose: () => void) {
+    this.scene.add(o);
+    this.add((dt) => {
+      if (update(dt)) return true;
+      this.scene.remove(o);
+      dispose();
+      return false;
+    });
+  }
+
+  add(u: Upd) {
     this.ups.push(u);
   }
 
-  update(dt: number) {
-    this.ups = this.ups.filter((u) => u(dt));
+  rdt = 0; // tiempo real del fotograma (sin cámara lenta)
+  update(dt: number, rdt = dt) {
+    this.rdt = rdt;
+    // Lo que se añada durante este recorrido (p. ej. un later() que lanza un destello) no se puede perder.
+    const cur = this.ups;
+    this.ups = [];
+    const keep = cur.filter((u) => u(dt));
+    this.ups = keep.concat(this.ups);
     this.trauma = Math.max(0, this.trauma - dt * 1.4);
-    this.exposureKick = Math.max(0, this.exposureKick - dt * 4);
+    this.exposureKick = Math.max(0, this.exposureKick - rdt * 3);
   }
 
   // Desplazamiento de cámara para el temblor (trauma²: suave al final, violento al principio).
@@ -135,22 +174,25 @@ export class Fx3D {
   }
 
   flash(at: THREE.Vector3, color: THREE.Color, power = 120, dur = 0.4) {
-    const l = new THREE.PointLight(color.clone().lerp(WHITE, 0.4), power, 14, 1.6);
+    const l = this.lights[this.nextLight++ % this.lights.length];
+    l.color.copy(color).lerp(WHITE, 0.4);
+    l.intensity = power;
     l.position.copy(at).add(new THREE.Vector3(0, 1.2, 0));
-    this.scene.add(l);
     const spr = new THREE.Sprite(new THREE.SpriteMaterial({ map: this.glowTex, color: color.clone().lerp(WHITE, 0.6), blending: THREE.AdditiveBlending, depthWrite: false, transparent: true, toneMapped: false }));
     spr.position.copy(l.position);
-    spr.scale.setScalar(4);
+    spr.scale.setScalar(1.5);
     this.scene.add(spr);
     let t = 0;
-    this.add((dt) => {
-      t += dt;
+    // El destello va en tiempo real: aunque el juego esté a cámara lenta, la luz es un golpe corto.
+    this.add(() => {
+      t += this.rdt;
       const k = Math.min(1, t / dur);
-      l.intensity = power * Math.pow(1 - k, 2);
-      spr.material.opacity = Math.pow(1 - k, 1.5);
-      spr.scale.setScalar(3 + k * 5);
+      l.intensity = power * Math.pow(1 - k, 3);
+      spr.material.opacity = 0.75 * Math.pow(1 - k, 2);
+      spr.scale.setScalar(1.5 + k * 2.5);
       if (k >= 1) {
-        this.scene.remove(l, spr);
+        l.intensity = 0;
+        this.scene.remove(spr);
         spr.material.dispose();
         return false;
       }

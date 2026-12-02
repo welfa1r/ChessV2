@@ -7,15 +7,20 @@
 // - Vista fija desde tu lado o cámara libre (arrastrar para girar, rueda para zoom).
 // Es solo presentación: los clics se pasan a RoomClient, que habla con el servidor como siempre.
 
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import * as THREE from "three";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import { RoomEnvironment } from "three/examples/jsm/environments/RoomEnvironment.js";
+import { EffectComposer } from "three/examples/jsm/postprocessing/EffectComposer.js";
+import { RenderPass } from "three/examples/jsm/postprocessing/RenderPass.js";
+import { UnrealBloomPass } from "three/examples/jsm/postprocessing/UnrealBloomPass.js";
+import { OutputPass } from "three/examples/jsm/postprocessing/OutputPass.js";
 import { PLAYER_COLORS, SIZE, onBoard, type Board, type Player, type Sq } from "@/lib/chess4";
 import type { BurstFx } from "../fx/useGameFx";
 import type { CinematicEvent } from "../fx/cinematics/types";
 import { Fx3D } from "./fx3d";
+import { GpuParticles, Shards, radialTexture } from "./cine3d";
 import type { ViewMode } from "../useBoardCamera";
 
 export interface Board3DProps {
@@ -37,6 +42,8 @@ export interface Board3DProps {
   onError: () => void;
 }
 
+// En pruebas sin GPU se puede subir para ver los efectos a su ritmo real (?dtmax=0.2).
+const DT_MAX = typeof window !== "undefined" && process.env.NODE_ENV !== "production" ? Number(new URLSearchParams(window.location.search).get("dtmax")) || 0.05 : 0.05;
 const PIECE_SCALE = 7.6;
 const H = SIZE / 2 - 0.5; // 6.5
 const SQ_TOP = 0.1;
@@ -47,7 +54,7 @@ const reduced = () => typeof window !== "undefined" && window.matchMedia?.("(pre
 // Hacia dónde está el lado de cada jugador (rojo abajo = +z, luego giro horario).
 const HOME_ANGLE = [0, -Math.PI / 2, Math.PI, Math.PI / 2];
 
-type Tween = { t: number; dur: number; step: (k: number) => void; done?: () => void };
+type Tween = { t: number; dur: number; step: (k: number) => void; done?: () => void; real?: boolean };
 interface PieceObj {
   root: THREE.Group;
   o: Player;
@@ -96,13 +103,14 @@ export default function Board3D(props: Board3DProps) {
     event: (e: NonNullable<Board3DProps["event"]>) => void;
   } | null>(null);
   const prevProps = useRef<Board3DProps | null>(null);
+  const [title, setTitle] = useState<{ key: number; text: string; sub: string; color: string } | null>(null);
 
   // ---------- Montaje de la escena (una vez) ----------
   useEffect(() => {
     const host = hostRef.current!;
     let renderer: THREE.WebGLRenderer;
     try {
-      renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, powerPreference: "high-performance" });
+      renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: "high-performance" });
     } catch {
       propsRef.current.onError();
       return;
@@ -116,6 +124,21 @@ export default function Board3D(props: Board3DProps) {
     host.appendChild(renderer.domElement);
 
     const scene = new THREE.Scene();
+    scene.background = new THREE.Color(0x0c0d13);
+    scene.fog = new THREE.Fog(0x0c0d13, 30, 70);
+    // Estrellas lejanas (el lienzo ya no es transparente por el bloom)
+    {
+      const n = 900, pos = new Float32Array(n * 3);
+      for (let i = 0; i < n; i++) {
+        const v = new THREE.Vector3().randomDirection().multiplyScalar(45 + Math.random() * 15);
+        v.y = Math.abs(v.y) * 0.8 - 6;
+        pos.set([v.x, v.y, v.z], i * 3);
+      }
+      const g = new THREE.BufferGeometry();
+      g.setAttribute("position", new THREE.BufferAttribute(pos, 3));
+      const stars = new THREE.Points(g, new THREE.PointsMaterial({ color: 0xaab4ff, size: 0.12, transparent: true, opacity: 0.7, fog: false }));
+      scene.add(stars);
+    }
     const pmrem = new THREE.PMREMGenerator(renderer);
     scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
     scene.environmentIntensity = 0.4;
@@ -130,6 +153,16 @@ export default function Board3D(props: Board3DProps) {
     controls.maxDistance = 34;
     controls.maxPolarAngle = Math.PI * 0.46;
     controls.target.set(0, 0, 0);
+
+    // Postproceso: bloom (lo que brilla, brilla de verdad) + salida con tone mapping
+    const composer = new EffectComposer(renderer);
+    composer.addPass(new RenderPass(scene, camera));
+    const bloom = new UnrealBloomPass(new THREE.Vector2(512, 512), 0.5, 0.55, 0.85);
+    composer.addPass(bloom);
+    composer.addPass(new OutputPass());
+    let bloomKick = 0;
+    let timeScale = 1, timeTarget = 1, timeRamp = 0;
+    let exposureBase = 1.05;
 
     // ---------- Luces ----------
     scene.add(new THREE.HemisphereLight(0x8fa6ff, 0x1a0f08, 0.25));
@@ -295,8 +328,8 @@ export default function Board3D(props: Board3DProps) {
 
     // ---------- Animaciones ----------
     let tweens: Tween[] = [];
-    const tween = (dur: number, step: Tween["step"], done?: () => void) => {
-      const tw = { t: 0, dur: reduced() ? Math.min(dur, 0.05) : dur, step, done };
+    const tween = (dur: number, step: Tween["step"], done?: () => void, real = false) => {
+      const tw: Tween = { t: 0, dur: reduced() ? Math.min(dur, 0.05) : dur, step, done, real };
       tweens.push(tw);
       return tw;
     };
@@ -349,8 +382,14 @@ export default function Board3D(props: Board3DProps) {
         const now = b[lm.to.r][lm.to.c];
         if (victim && victim !== mover) {
           pieces.delete(toK);
-          // La víctima sale despedida justo cuando llega el atacante
-          setTimeout(() => removeWithFx(victim, "captured"), 260);
+          // La víctima espera a su efecto (evento de captura); si no llega, se rompe sola.
+          pendingVictim.set(toK, victim);
+          setTimeout(() => {
+            if (pendingVictim.get(toK) === victim) {
+              pendingVictim.delete(toK);
+              fx.later(0.28, () => shatter(victim, new THREE.Vector3(wx(lm.to.c), SQ_TOP, wz(lm.to.r)), 0.8));
+            }
+          }, 150);
         }
         if (mover && now) {
           pieces.delete(fromK);
@@ -410,6 +449,192 @@ export default function Board3D(props: Board3DProps) {
       for (const [k, v] of next) pieces.set(k, v);
     }
 
+    // ---------- Esquirlas pre-fracturadas en Blender (scripts/blender/fracture_pieces.py) ----------
+    const shardTpl = new Map<string, { obj: THREE.Object3D; center: THREE.Vector3 }[]>();
+    const pendingVictim = new Map<number, PieceObj>();
+    const innerMat = (hex: string) =>
+      new THREE.MeshStandardMaterial({ color: 0x220a04, emissive: new THREE.Color(hex).lerp(new THREE.Color(0xffd9a0), 0.45), emissiveIntensity: 6, roughness: 0.6, transparent: true });
+
+    // Rompe una pieza en esquirlas reales con física. power: fuerza de la explosión.
+    function shatter(obj: PieceObj | { o: Player; t: string; root?: THREE.Object3D }, at: THREE.Vector3, power: number) {
+      if (obj.root) pieceLayer.remove(obj.root);
+      const tpls = shardTpl.get(obj.t);
+      const col = new THREE.Color(PLAYER_COLORS[obj.o]);
+      if (!tpls) return;
+      const body = new THREE.MeshPhysicalMaterial({ color: col, roughness: 0.32, clearcoat: 1, clearcoatRoughness: 0.05, emissive: col, emissiveIntensity: 1.2, transparent: true });
+      const base = new THREE.MeshPhysicalMaterial({ color: 0x17121c, metalness: 0.7, roughness: 0.28, clearcoat: 1, transparent: true, emissive: col, emissiveIntensity: 0.6 });
+      const inner = innerMat(PLAYER_COLORS[obj.o]);
+      const rot = new THREE.Euler(0, HOME_ANGLE[obj.o] + Math.PI, 0);
+      const pieces3 = tpls.map(({ obj: tpl, center }) => {
+        const holder = new THREE.Group();
+        const m = tpl.clone(true);
+        m.position.set(0, 0, 0);
+        m.traverse((ch) => {
+          const mesh = ch as THREE.Mesh;
+          if (!mesh.isMesh) return;
+          const name = (Array.isArray(mesh.material) ? mesh.material[0] : mesh.material)?.name ?? "";
+          mesh.material = name.startsWith("inner") ? inner : name.startsWith("base") ? base : body;
+          mesh.castShadow = true;
+        });
+        m.scale.setScalar(PIECE_SCALE);
+        m.rotation.copy(rot);
+        holder.add(m);
+        return { obj: holder, center: center.clone().multiplyScalar(PIECE_SCALE).applyEuler(rot) };
+      });
+      const sh = new Shards(pieces3, at, power, SQ_TOP + 0.05, [
+        { m: body, glow: 1.2 },
+        { m: base, glow: 0.6 },
+        { m: inner, glow: 6 },
+      ]);
+      fx.object(sh.group, (dt) => sh.update(dt), () => sh.dispose());
+    }
+
+    // Marca incandescente con grietas en el suelo, que se enfría.
+    // Marca de quemado: mancha oscura que se queda un rato + núcleo al rojo que se enfría rápido.
+    function scorch(at: THREE.Vector3, hex: string, size = 4) {
+      const darkTex = radialTexture([[0, "rgba(10,6,4,0.85)"], [0.45, "rgba(20,10,6,0.55)"], [1, "rgba(0,0,0,0)"]]);
+      const dark = new THREE.MeshBasicMaterial({ map: darkTex, transparent: true, depthWrite: false, opacity: 0 });
+      const hotTex = radialTexture([[0, "rgba(255,220,170,1)"], [0.35, "rgba(255,120,40,0.5)"], [1, "rgba(0,0,0,0)"]]);
+      const hot = new THREE.MeshBasicMaterial({ map: hotTex, color: new THREE.Color(hex).lerp(new THREE.Color(0xffffff), 0.3), transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, opacity: 0 });
+      const g = new THREE.Group();
+      const md = new THREE.Mesh(new THREE.PlaneGeometry(size * 0.55, size * 0.55).rotateX(-Math.PI / 2), dark);
+      const mh = new THREE.Mesh(new THREE.PlaneGeometry(size * 0.3, size * 0.3).rotateX(-Math.PI / 2), hot);
+      mh.position.y = 0.004;
+      g.add(md, mh);
+      g.position.copy(at).setY(SQ_TOP + 0.012);
+      g.rotation.y = Math.random() * Math.PI;
+      let t = 0;
+      fx.object(g, (dt) => {
+        t += dt;
+        dark.opacity = Math.min(1, t / 0.15) * Math.max(0, 1 - Math.max(0, t - 2) / 1.5);
+        hot.opacity = t < 0.05 ? t / 0.05 * 0.8 : 0.8 * Math.max(0, 1 - (t - 0.05) / 0.7) ** 2;
+        return t < 3.5;
+      }, () => { md.geometry.dispose(); mh.geometry.dispose(); dark.dispose(); hot.dispose(); darkTex.dispose(); hotTex.dispose(); });
+    }
+
+    // Columna de luz (ascensión).
+    function pillar(at: THREE.Vector3, hex: string, dur = 1.4) {
+      const mat = new THREE.MeshBasicMaterial({ color: new THREE.Color(hex).lerp(new THREE.Color(0xffffff), 0.45), transparent: true, opacity: 0, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide, toneMapped: false });
+      const m = new THREE.Mesh(new THREE.CylinderGeometry(0.55, 0.75, 14, 32, 1, true), mat);
+      m.position.copy(at).setY(7);
+      let t = 0;
+      fx.object(m, (dt) => {
+        t += dt;
+        const k = t / dur;
+        mat.opacity = k < 0.2 ? k / 0.2 * 0.75 : Math.max(0, 0.75 * (1 - (k - 0.2) / 0.8));
+        const w = k < 0.6 ? 0.4 + k : 1 + (k - 0.6) * 1.5;
+        m.scale.set(w, 1, w);
+        return k < 1;
+      }, () => { m.geometry.dispose(); mat.dispose(); });
+    }
+
+    function slowMo(target: number, ramp: number) {
+      timeTarget = target;
+      timeRamp = Math.max(0.01, ramp);
+      if (ramp <= 0.01) timeScale = target;
+    }
+
+    // Cámara de cinemática: se acerca a la casilla y luego vuelve a la vista del jugador.
+    function diveTo(at: THREE.Vector3, hold: number) {
+      const cur = new THREE.Spherical().setFromVector3(camera.position.clone().sub(controls.target));
+      flyTo(new THREE.Spherical(11.5, 0.95, cur.theta + 0.35), 0.7, at.clone().setY(0.6));
+      setTimeout(() => {
+        if (mode === "fixed") flyTo(fixedPose(view), 1.1);
+        else flyTo(new THREE.Spherical(cur.radius, cur.phi, cur.theta), 1.1);
+      }, hold * 1000);
+    }
+
+    const WARM = new THREE.Color(0xfff1c8);
+
+    // CAÍDA (captura de dama o torre). Fases: anticipación → impacto → recuperación.
+    function downfall(at: THREE.Vector3, victim: { o: Player; t: string; root?: THREE.Object3D }, atkHex: string, big: boolean) {
+      const vCol = new THREE.Color(PLAYER_COLORS[victim.o]);
+      const aCol = new THREE.Color(atkHex);
+      // 1) Anticipación: cámara entra, el tiempo se frena, energía que converge y la víctima tiembla
+      diveTo(at, big ? 2.6 : 1.9);
+      slowMo(big ? 0.3 : 0.45, 0.25);
+      exposureBase = 0.8;
+      fx.charge(at, aCol, 0.32, big ? 260 : 140);
+      fx.crackle(at, aCol, 0.32);
+      if (victim.root) {
+        const r = victim.root, x0 = r.position.x, z0 = r.position.z;
+        tween(0.32, (k) => {
+          const a = 0.05 * k;
+          r.position.x = x0 + (Math.random() - 0.5) * a;
+          r.position.z = z0 + (Math.random() - 0.5) * a;
+        });
+      }
+      // 2) Impacto
+      fx.later(0.32, () => {
+        exposureBase = 1.05;
+        slowMo(0.22, 0.01);
+        fx.bolt(at.clone().add(new THREE.Vector3((Math.random() - 0.5) * 3, 14, (Math.random() - 0.5) * 3)), at.clone().setY(0.25), aCol, 0.5, big ? 1.8 : 1.3, 5);
+        shatter(victim, at.clone().setY(SQ_TOP), big ? 1.25 : 1);
+        fx.flash(at, aCol, big ? 140 : 100, 0.5);
+        fx.exposureKick = big ? 0.45 : 0.3;
+        bloomKick = big ? 0.9 : 0.6;
+        fx.addTrauma(big ? 1 : 0.75);
+        fx.shockwave(at, aCol, big ? 7 : 5, 0.7);
+        fx.shockwave(at, WARM, big ? 10 : 7, 1.0, 0.1);
+        if (big) fx.dome(at, aCol, 4, 0.9);
+        scorch(at, atkHex, big ? 5 : 3.6);
+        // brasas: miles de partículas en la GPU
+        fx.particles(new GpuParticles(at.clone().setY(0.9), {
+          n: big ? 1400 : 800, speed: [2, 11], up: [1, 7], life: [0.6, 1.8], gravity: 7, drag: 1.4, size: 0.11, swirl: 0.25, spread: 0.4,
+          colorA: WARM, colorB: vCol.clone().lerp(aCol, 0.4), dir: "sphere",
+        }));
+        // polvo a ras de suelo
+        fx.particles(new GpuParticles(at.clone().setY(0.25), {
+          n: 700, speed: [3, 9], up: [0, 0.8], life: [1, 2.2], gravity: 0, drag: 2.2, size: 0.45, spread: 0.5,
+          colorA: new THREE.Color(0x4a443c), colorB: new THREE.Color(0x15120f), dir: "ring", blend: "normal", alpha: 0.35,
+        }));
+        // 3) Recuperación: el tiempo vuelve, chispas que suben y humo que se apaga
+        fx.later(0.12, () => slowMo(1, 1.3));
+        fx.later(0.25, () => {
+          fx.particles(new GpuParticles(at.clone().setY(0.4), {
+            n: 400, speed: [0.2, 1.2], up: [0.6, 2.2], life: [1.5, 3.2], gravity: -0.5, drag: 0.6, size: 0.1, swirl: 0.5, spread: 1.2,
+            colorA: aCol.clone().lerp(WARM, 0.5), colorB: new THREE.Color(0x221510), dir: "up", delay: 0.8,
+          }));
+        });
+        setTitle({ key: Date.now(), text: big ? "¡DAMA DERRIBADA!" : "¡TORRE DERRIBADA!", sub: "", color: atkHex });
+      });
+    }
+
+    // ASCENSIÓN (peón que corona en dama). Fases: carga → aparición → recuperación.
+    function ascension(at: THREE.Vector3, hex: string) {
+      const col = new THREE.Color(hex);
+      diveTo(at, 2.6);
+      slowMo(0.4, 0.2);
+      exposureBase = 0.75;
+      // 1) Carga: energía en espiral que sube y columna de luz
+      fx.particles(new GpuParticles(at.clone().setY(0.2), {
+        n: 900, speed: [0.3, 1.2], up: [2, 7], life: [0.6, 1.4], gravity: -2, drag: 0.4, size: 0.1, swirl: 1.1, spread: 1.6,
+        colorA: WARM, colorB: col, dir: "up", delay: 0.4,
+      }));
+      fx.crackle(at, col, 0.5);
+      pillar(at, hex, 1.3);
+      // 2) Aparición: estallido
+      fx.later(0.5, () => {
+        exposureBase = 1.05;
+        slowMo(0.25, 0.01);
+        fx.flash(at, col, 140, 0.6);
+        fx.exposureKick = 0.4;
+        bloomKick = 0.9;
+        fx.addTrauma(0.85);
+        fx.shockwave(at, col, 8, 0.8);
+        fx.shockwave(at, WARM, 11, 1.1, 0.12);
+        fx.dome(at, col, 3.5, 0.9);
+        scorch(at, hex, 4.5);
+        for (let i = 0; i < 3; i++) fx.later(i * 0.06, () => fx.bolt(at.clone().setY(0.4), at.clone().add(new THREE.Vector3((Math.random() - 0.5) * 9, 0.3, (Math.random() - 0.5) * 9)), col, 0.35, 0.9, 2));
+        fx.particles(new GpuParticles(at.clone().setY(1.2), {
+          n: 1400, speed: [3, 12], up: [2, 9], life: [0.7, 2], gravity: 5, drag: 1.3, size: 0.11, swirl: 0.3, spread: 0.3,
+          colorA: WARM, colorB: col, dir: "sphere",
+        }));
+        fx.later(0.15, () => slowMo(1, 1.3));
+        setTitle({ key: Date.now(), text: "¡ASCENSIÓN!", sub: "El peón se convierte en Dama", color: hex });
+      });
+    }
+
     // ---------- Cámara ----------
     let mode: ViewMode = "fixed";
     let view: Player = 0;
@@ -418,17 +643,19 @@ export default function Board3D(props: Board3DProps) {
     function fixedPose(v: Player) {
       return new THREE.Spherical(25, 0.56, HOME_ANGLE[v]);
     }
-    function flyTo(target: THREE.Spherical, dur = 0.9) {
+    function flyTo(target: THREE.Spherical, dur = 0.9, center = new THREE.Vector3()) {
       const from = new THREE.Spherical().setFromVector3(camera.position.clone().sub(controls.target));
+      const c0 = controls.target.clone();
       let dTheta = target.theta - from.theta;
       dTheta = Math.atan2(Math.sin(dTheta), Math.cos(dTheta));
       if (camTween) camTween.t = camTween.dur;
       camTween = tween(dur, (k) => {
         const e = easeInOut(k);
         sph.set(from.radius + (target.radius - from.radius) * e, from.phi + (target.phi - from.phi) * e, from.theta + dTheta * e);
+        controls.target.lerpVectors(c0, center, e);
         camera.position.setFromSpherical(sph).add(controls.target);
         camera.lookAt(controls.target);
-      }, () => (camTween = null));
+      }, () => (camTween = null), true);
     }
     camera.position.setFromSpherical(fixedPose(0));
     camera.lookAt(0, 0, 0);
@@ -519,13 +746,19 @@ export default function Board3D(props: Board3DProps) {
     const turnCol = new THREE.Color();
     renderer.setAnimationLoop(() => {
       timer.update();
-      const dt = Math.min(timer.getDelta(), 0.05);
+      const dt = Math.min(timer.getDelta(), DT_MAX);
       const time = timer.getElapsed();
       const p = propsRef.current;
       // tweens
       const live: Tween[] = [];
+      // cámara lenta: el tiempo de juego va más despacio, la cámara no
+      if (timeRamp > 0) {
+        timeScale += (timeTarget - timeScale) * Math.min(1, dt / timeRamp);
+        if (Math.abs(timeTarget - timeScale) < 0.01) { timeScale = timeTarget; timeRamp = 0; }
+      }
+      const gdt = dt * timeScale;
       for (const tw of tweens) {
-        tw.t += dt;
+        tw.t += tw.real ? dt : gdt;
         const k = Math.min(1, tw.t / tw.dur);
         tw.step(k);
         if (k >= 1) tw.done?.();
@@ -550,8 +783,10 @@ export default function Board3D(props: Board3DProps) {
       placeMarkers(time);
       if (mode === "free" && !camTween) controls.update();
       // efectos 3D y temblor de cámara
-      fx.update(dt);
-      renderer.toneMappingExposure = 1.05 + fx.exposureKick;
+      fx.update(gdt, dt);
+      renderer.toneMappingExposure = exposureBase + fx.exposureKick;
+      bloomKick = Math.max(0, bloomKick - dt * 1.6);
+      bloom.strength = 0.5 + bloomKick;
       const sh = fx.shakeOffset(time);
       let savedPos: THREE.Vector3 | null = null, savedQ: THREE.Quaternion | null = null;
       if (sh) {
@@ -562,7 +797,7 @@ export default function Board3D(props: Board3DProps) {
         camera.position.addScaledVector(right, sh.x).addScaledVector(up, sh.y);
         camera.rotateZ(sh.roll);
       }
-      renderer.render(scene, camera);
+      composer.render();
       if (savedPos && savedQ) {
         camera.position.copy(savedPos);
         camera.quaternion.copy(savedQ);
@@ -574,6 +809,8 @@ export default function Board3D(props: Board3DProps) {
       const w = host.clientWidth, h = host.clientHeight;
       if (!w || !h) return;
       renderer.setSize(w, h);
+      composer.setSize(w, h);
+      composer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
       camera.aspect = w / h;
       // En pantallas estrechas alejamos la cámara para que quepa el tablero
       camera.fov = w / h < 1 ? 38 + (1 - w / h) * 30 : 38;
@@ -633,12 +870,34 @@ export default function Board3D(props: Board3DProps) {
           return null;
         };
         switch (e.kind) {
-          case "capture": // el rayo cae cuando aterriza la pieza que captura
-            fx.later(0.28, () => fx.strike(pos(e.at), col, e.victim === "Q"));
-            if (e.victim === "R") fx.later(0.45, () => fx.strike(pos(e.at), col));
+          case "capture": {
+            const key = e.at.r * SIZE + e.at.c;
+            const real = pendingVictim.get(key);
+            pendingVictim.delete(key);
+            // Sin jugada real (panel de pruebas): una víctima de mentira en la casilla
+            let victim: { o: Player; t: string; root?: THREE.Object3D } = real ?? { o: e.victimOwner, t: e.victim };
+            if (!real) {
+              const tmp = makePiece(e.victimOwner, e.victim);
+              tmp.root.position.set(wx(e.at.c), SQ_TOP, wz(e.at.r));
+              pieceLayer.add(tmp.root);
+              victim = tmp;
+            }
+            if (e.victim === "Q" || e.victim === "R") downfall(pos(e.at), victim, e.color, e.victim === "Q");
+            else
+              fx.later(0.28, () => {
+                fx.strike(pos(e.at), col);
+                shatter(victim, pos(e.at).setY(SQ_TOP), 0.85);
+                bloomKick = 0.9;
+                fx.particles(new GpuParticles(pos(e.at).setY(0.8), {
+                  n: 900, speed: [2, 8], up: [1, 5], life: [0.5, 1.4], gravity: 8, drag: 1.5, size: 0.17, spread: 0.3,
+                  colorA: WARM, colorB: col, dir: "sphere",
+                }));
+              });
             break;
+          }
           case "promotion":
-            fx.later(0.35, () => fx.strike(pos(e.at), col, e.to === "Q"));
+            if (e.to === "Q") ascension(pos(e.at), e.color);
+            else fx.later(0.35, () => fx.strike(pos(e.at), col));
             break;
           case "check": {
             const k = kingOf(e.target);
@@ -674,11 +933,22 @@ export default function Board3D(props: Board3DProps) {
 
     // Solo en desarrollo: para las pruebas automáticas (pasar de casilla a píxel en pantalla).
     if (process.env.NODE_ENV !== "production")
+      Object.assign(window, { __dbg: () => ({ exp: renderer.toneMappingExposure, bloom: bloom.strength, timeScale, kids: scene.children.map((o) => `${o.type}:${o.name}:${(o as THREE.Mesh).material ? ((o as THREE.Mesh).material as THREE.Material).type : ""}:${o.visible}`), lights: (() => { const a: string[] = []; scene.traverse((o) => { if ((o as THREE.Light).isLight) a.push(`${o.type}:${(o as THREE.Light).intensity.toFixed(1)}`); }); return a; })() }) });
+    if (process.env.NODE_ENV !== "production")
       (window as unknown as { __b3d?: unknown }).__b3d = (r: number, c: number) => {
         const v = new THREE.Vector3(wx(c), SQ_TOP, wz(r)).project(camera);
         const rect = el.getBoundingClientRect();
         return { x: rect.left + ((v.x + 1) / 2) * rect.width, y: rect.top + ((1 - v.y) / 2) * rect.height };
       };
+
+    new GLTFLoader().load("/models/shards.glb", (gltf) => {
+      for (const o of [...gltf.scene.children]) {
+        const t = o.name.split("_")[0];
+        const list = shardTpl.get(t) ?? [];
+        list.push({ obj: o, center: o.position.clone() });
+        shardTpl.set(t, list);
+      }
+    });
 
     new GLTFLoader().load(
       "/models/pieces.glb",
@@ -741,5 +1011,15 @@ export default function Board3D(props: Board3DProps) {
     if (props.event) api.current?.event(props.event);
   }, [props.event]);
 
-  return <div ref={hostRef} className="board3d" />;
+  return (
+    <>
+      <div ref={hostRef} className="board3d" />
+      {title && (
+        <div key={title.key} className="fx3dTitle" style={{ "--c": title.color } as React.CSSProperties} onAnimationEnd={() => setTitle(null)}>
+          <strong>{title.text}</strong>
+          {title.sub && <span>{title.sub}</span>}
+        </div>
+      )}
+    </>
+  );
 }

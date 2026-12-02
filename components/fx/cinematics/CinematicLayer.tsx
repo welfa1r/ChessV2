@@ -12,16 +12,19 @@ export function CinematicLayer({
   event,
   color,
   delay = 0,
+  skip,
 }: {
   event: (CinematicEvent & { key: number }) | null;
   color: string;
   delay?: number;
+  // Eventos que ya resuelve otro sistema (el tablero 3D) y no deben salir a pantalla completa.
+  skip?: (e: CinematicEvent) => boolean;
 }) {
   const [active, setActive] = useState<(CinematicEvent & { key: number }) | null>(null);
 
   useEffect(() => {
     if (!event) return;
-    const c = findCinematic(event);
+    const c = skip?.(event) ? undefined : findCinematic(event);
     // La música baja mientras dura el efecto (también los que no tienen cinemática a pantalla completa).
     if (event.kind !== "start") duckMusic(delay + (c ? c.maxDuration : 1800));
     if (!c) return;
@@ -30,7 +33,7 @@ export function CinematicLayer({
     return () => clearTimeout(t);
   }, [event]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const cinematic = active ? findCinematic(active) : undefined;
+  const cinematic = active && !skip?.(active) ? findCinematic(active) : undefined;
 
   useEffect(() => {
     if (!cinematic) return;

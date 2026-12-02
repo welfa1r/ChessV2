@@ -175,8 +175,16 @@ export default function RoomClient({ id }: { id: string }) {
 
   return (
     <main className="room" onPointerDown={unlockAudio}>
-      {fx.confetti && <Confetti key={fx.confetti.key} color={fx.confetti.color} />}
-      <CinematicLayer event={fx.cinematic} color={fx.cinematic?.color ?? "#fff"} delay={use3D && game ? 1300 : 0} />
+      {fx.confetti && !use3D && <Confetti key={fx.confetti.key} color={fx.confetti.color} />}
+      <CinematicLayer
+        event={fx.cinematic}
+        color={fx.cinematic?.color ?? "#fff"}
+        delay={use3D && game ? 1300 : 0}
+        // En 3D, la caída de dama/torre y la ascensión se hacen dentro del tablero (partículas, esquirlas, cámara)
+        skip={(e) =>
+          use3D && !!game && ((e.kind === "capture" && (e.victim === "Q" || e.victim === "R")) || (e.kind === "promotion" && e.to === "Q") || e.kind === "eliminated" || e.kind === "win")
+        }
+      />
       <header className="bar">
         <a href="/" className="logo">Chess 2</a>
         <span className="code">Sala {room.id}</span>
@@ -205,7 +213,8 @@ export default function RoomClient({ id }: { id: string }) {
         <section className="boardWrap">
           {game ? (
             <div className={`boardCam ${use3D ? "" : "flat"}`}>
-            <Banner banner={fx.banner} />
+            {/* En 3D, coronación, caída y victoria llevan su título dentro del tablero */}
+            <Banner banner={use3D && fx.banner && ["promo", "out", "win"].includes(fx.banner.kind) ? null : fx.banner} />
             {use3D ? (
               <Board3D
                 board={game.board}
