@@ -1,6 +1,62 @@
-# ChessV2 
-welfa1r (el dueño del repo) tiene que hacer esto, desde su cuenta de GitHub:
+# ChessV2 · Chess 2
 
-Abrir este enlace: https://github.com/apps/claude/installations/select_target
-Elegir su cuenta welfa1r.
-En "Repository access", marcar Only select repositories, elegir ChessV2 y pulsar Install (o Save si ya la tenía instalada).
+Ajedrez para **4 jugadores en línea**. Se crea una sala, se comparte el enlace y cada persona elige color: Rojo, Azul, Amarillo o Verde.
+
+Hecho con **Next.js 16 + TypeScript**, listo para desplegar en **Vercel**.
+
+## Cómo se juega
+
+- Tablero en cruz de 14×14 (160 casillas). Cada jugador empieza en un lado.
+- Turnos en sentido horario: Rojo → Azul → Amarillo → Verde.
+- Las piezas se mueven como en el ajedrez normal (sin enroque ni captura al paso por ahora).
+- Los peones avanzan hacia el lado contrario y coronan a dama al llegar a la fila central.
+- No puedes hacer una jugada que deje a tu rey en jaque.
+- Jaque mate o ahogado en tu turno: quedas eliminado y tus piezas desaparecen.
+- Si alguien te captura el rey antes de tu turno, también quedas eliminado.
+- Gana el último jugador que quede.
+- El anfitrión (el primero que se sienta) puede empezar con 2, 3 o 4 jugadores. Los puestos vacíos no juegan.
+
+## Desarrollo en local
+
+```bash
+npm install
+npm run dev     # http://localhost:3000
+npm test        # pruebas del motor de ajedrez
+```
+
+En local las salas se guardan en memoria, así que no hace falta configurar nada. Para probar con varios jugadores, abre la sala en ventanas de incógnito o en navegadores distintos (cada navegador es un jugador).
+
+## Cómo funciona el modo online
+
+- El servidor es quien manda: valida cada jugada en `app/api/rooms/[id]/route.ts` con el motor `lib/chess4.ts`.
+- Cada navegador consulta la sala una vez por segundo (polling). Es lo más simple y fiable en Vercel: no necesita servidores siempre encendidos y funciona igual en cualquier red.
+- El estado de cada sala se guarda en Redis (Upstash) en producción, porque en Vercel cada petición puede ir a una instancia distinta y la memoria no se comparte. Las salas caducan a las 24 h.
+- Cada jugador se identifica con un token aleatorio guardado en su navegador (sin cuentas ni contraseñas).
+
+## Desplegar en Vercel
+
+1. En Vercel, **Add New → Project** e importa `welfa1r/ChessV2` (lo tiene que hacer quien tenga acceso al repo).
+2. Framework: Next.js (se detecta solo). No hace falta cambiar nada del build.
+3. En el proyecto, ve a **Storage → Create Database → Upstash for Redis** (plan gratuito) y conéctalo al proyecto. Eso crea solas las variables `KV_REST_API_URL` y `KV_REST_API_TOKEN`.
+4. Vuelve a desplegar (Deployments → Redeploy).
+
+Sin el paso 3 la web carga, pero las salas no funcionan bien en producción.
+
+## Estructura
+
+```
+app/page.tsx                 Inicio: crear o entrar a una sala
+app/room/[id]/page.tsx       Página de la sala
+components/RoomClient.tsx    Tablero, jugadores y controles
+app/api/rooms/route.ts       POST: crear sala
+app/api/rooms/[id]/route.ts  GET estado · POST join/leave/start/move/resign/rematch
+lib/chess4.ts                Reglas del ajedrez a 4
+lib/rooms.ts                 Lógica de salas
+lib/store.ts                 Redis (producción) o memoria (local)
+```
+
+## Pendiente
+
+- Enroque y captura al paso.
+- Sistema de puntos como en el modo "todos contra todos".
+- Reloj por jugador.
