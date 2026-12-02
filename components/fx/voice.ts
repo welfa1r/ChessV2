@@ -2,6 +2,7 @@
 // Si un archivo falta o el navegador bloquea el audio, simplemente no suena.
 
 import { isMuted } from "./sfx";
+import { duckMusic } from "./music";
 
 export type VoiceLine = "welcome" | "start" | "check" | "promote" | "eliminated" | "win";
 
@@ -31,5 +32,7 @@ export function speak(line: VoiceLine, volume = 1): void {
   current = a;
   a.volume = volume;
   a.currentTime = 0;
+  // Baja la música mientras habla el locutor (la duración real se conoce al cargar).
+  duckMusic(Number.isFinite(a.duration) && a.duration > 0 ? a.duration * 1000 + 300 : 3000);
   a.play().catch(() => {});
 }

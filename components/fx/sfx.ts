@@ -16,6 +16,8 @@ export function setMuted(v: boolean): void {
   try {
     localStorage.setItem("chess2-muted", v ? "1" : "0");
   } catch {}
+  // Avisa a la música de fondo (components/fx/music.ts) para que se silencie también.
+  if (typeof window !== "undefined") window.dispatchEvent(new CustomEvent("chess2-mute", { detail: v }));
 }
 
 // Los navegadores solo dejan sonar audio después de un clic: llamar en el primer gesto.

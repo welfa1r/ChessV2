@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { findCinematic } from "./registry";
+import { duckMusic } from "../music";
 import type { CinematicEvent } from "./types";
 
 // Capa a pantalla completa que reproduce la cinemática que toque.
@@ -19,7 +20,11 @@ export function CinematicLayer({
   const [active, setActive] = useState<(CinematicEvent & { key: number }) | null>(null);
 
   useEffect(() => {
-    if (!event || !findCinematic(event)) return;
+    if (!event) return;
+    const c = findCinematic(event);
+    // La música baja mientras dura el efecto (también los que no tienen cinemática a pantalla completa).
+    if (event.kind !== "start") duckMusic(delay + (c ? c.maxDuration : 1800));
+    if (!c) return;
     if (!delay) return setActive(event);
     const t = setTimeout(() => setActive(event), delay);
     return () => clearTimeout(t);

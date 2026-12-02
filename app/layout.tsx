@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import { Cinzel } from "next/font/google";
 import "./globals.css";
+import BackgroundMusic from "@/components/BackgroundMusic";
 import "./credits.css";
 
 const cinzel = Cinzel({ subsets: ["latin"], weight: ["700", "900"], variable: "--font-epic" });
@@ -15,6 +16,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
     <html lang="es" className={cinzel.variable}>
       <body>
         {children}
+        <BackgroundMusic />
         <footer className="credits">by Jordy, Marc, Steve, Pablo</footer>
       </body>
     </html>
