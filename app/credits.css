@@ -1,0 +1,12 @@
+/* Créditos del equipo: discretos en la esquina inferior derecha */
+.credits {
+  position: fixed;
+  right: 10px;
+  bottom: 6px;
+  z-index: 5;
+  font-size: 11px;
+  letter-spacing: 0.04em;
+  color: rgba(255, 255, 255, 0.32);
+  pointer-events: none;
+  user-select: none;
+}

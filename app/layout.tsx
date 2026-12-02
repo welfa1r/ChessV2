@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import { Cinzel } from "next/font/google";
 import "./globals.css";
+import "./credits.css";
 
 const cinzel = Cinzel({ subsets: ["latin"], weight: ["700", "900"], variable: "--font-epic" });
 
@@ -12,7 +13,10 @@ export const metadata: Metadata = {
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
     <html lang="es" className={cinzel.variable}>
-      <body>{children}</body>
+      <body>
+        {children}
+        <footer className="credits">by Jordy, Marc, Steve, Pablo</footer>
+      </body>
     </html>
   );
 }
