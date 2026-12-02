@@ -1,0 +1,102 @@
+/* Cámara del tablero (ver useBoardCamera.ts) */
+.boardCam {
+  width: min(100%, calc(100vh - 90px));
+  display: flex;
+  justify-content: center;
+  touch-action: none;
+}
+.boardCam {
+  position: relative;
+}
+.boardCam .board {
+  width: 100%;
+}
+.boardCam.free {
+  perspective: 1400px;
+  perspective-origin: 50% 30%;
+  cursor: grab;
+  user-select: none;
+}
+.boardCam.free:active {
+  cursor: grabbing;
+}
+.boardCam.free .boardPivot {
+  transform: scale(var(--zoom)) rotateX(var(--tilt)) rotateZ(var(--spin));
+  transform-style: preserve-3d;
+  transition: transform 0.12s ease-out;
+}
+.boardPivot {
+  width: 100%;
+}
+.boardCam.free .board,
+.boardCam.free .sq,
+.boardCam.free .piece {
+  transform-style: preserve-3d;
+}
+/* Las piezas se quedan de pie mirando a la cámara */
+.boardCam.free .pieceImg {
+  transform-origin: 50% 88%;
+  transform: rotateZ(calc(-1 * var(--spin))) rotateX(calc(-1 * var(--tilt)));
+}
+.boardCam > .banner {
+  z-index: 20;
+}
+
+.viewCtl {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+  align-items: center;
+}
+.viewCtl button.on {
+  outline: 2px solid currentColor;
+}
+
+.boardCam.free .void {
+  visibility: hidden;
+}
+
+/* Panel de pruebas (TestPanel.tsx) */
+.testPanel {
+  border: 1px dashed rgba(255, 255, 255, 0.3);
+  border-radius: 10px;
+  padding: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.testToggle {
+  align-self: flex-start;
+}
+.testColors {
+  display: flex;
+  gap: 6px;
+}
+.testColors button {
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  padding: 0;
+  border: 2px solid transparent;
+}
+.testColors button.on {
+  border-color: #fff;
+}
+.testActions {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 6px;
+}
+.testActions button {
+  font-size: 13px;
+  padding: 6px 4px;
+}
+.testNote {
+  margin: 0;
+  font-size: 12px;
+  opacity: 0.6;
+}
+.boardCam.free .board {
+  background: transparent;
+  box-shadow: none;
+}

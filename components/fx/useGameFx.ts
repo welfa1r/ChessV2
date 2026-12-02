@@ -4,7 +4,7 @@
 // coronación, eliminación, victoria...) y lanza los sonidos y animaciones.
 // Todo es de presentación: no cambia las reglas ni lo que se envía al servidor.
 
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { PLAYER_COLORS, PLAYER_NAMES, Piece, Player, Sq, inCheck } from "@/lib/chess4";
 import type { PublicRoom } from "@/lib/rooms";
 import { sfx } from "./sfx";
@@ -46,7 +46,10 @@ export interface GameFx {
 
 const EMPTY: GameFx = { slide: null, burst: null, banner: null, ghosts: null, shake: 0, intro: 0, confetti: null, cinematic: null };
 
-export function useGameFx(room: PublicRoom | null): GameFx {
+// Para el panel de pruebas: lanza efectos a mano. Cada valor recibe una clave nueva.
+export type FxInject = (make: (key: number) => Partial<GameFx>) => void;
+
+export function useGameFx(room: PublicRoom | null): GameFx & { inject: FxInject } {
   const prev = useRef<PublicRoom | null>(null);
   const counter = useRef(0);
   const [fx, setFx] = useState<GameFx>(EMPTY);
@@ -182,5 +185,10 @@ export function useGameFx(room: PublicRoom | null): GameFx {
     setFx((f) => ({ ...f, ...next }));
   }, [room]);
 
-  return fx;
+  const inject = useCallback<FxInject>((make) => {
+    const k = ++counter.current;
+    setFx((f) => ({ ...f, ...make(k) }));
+  }, []);
+
+  return { ...fx, inject };
 }

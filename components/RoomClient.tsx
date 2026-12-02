@@ -22,7 +22,10 @@ import { Banner, Burst, Confetti } from "./fx/Effects";
 import { CinematicLayer } from "./fx/cinematics/CinematicLayer";
 import { isMuted, setMuted, sfx, unlockAudio } from "./fx/sfx";
 import { useGameFx } from "./fx/useGameFx";
+import { useBoardCamera } from "./useBoardCamera";
+import "./boardCamera.css";
 import PieceSprite from "./PieceSprite";
+import TestPanel from "./TestPanel";
 
 const POLL_MS = 1000;
 
@@ -49,6 +52,7 @@ export default function RoomClient({ id }: { id: string }) {
   const [pendingPromo, setPendingPromo] = useState<Move | null>(null);
   const [muted, setMutedState] = useState(false);
   const fx = useGameFx(room);
+  const camera = useBoardCamera();
 
   const boardRef = useRef<HTMLDivElement>(null);
   const [introOn, setIntroOn] = useState(false);
@@ -194,6 +198,9 @@ export default function RoomClient({ id }: { id: string }) {
       <div className="layout">
         <section className="boardWrap">
           {game ? (
+            <div className={`boardCam ${camera.mode}`} style={camera.style} {...camera.handlers}>
+            <Banner banner={fx.banner} />
+            <div className="boardPivot">
             <div
               ref={boardRef}
               className={["board", introOn && "intro", myTurn && "myTurn"].filter(Boolean).join(" ")}
@@ -204,7 +211,6 @@ export default function RoomClient({ id }: { id: string }) {
                 } as React.CSSProperties
               }
             >
-              <Banner banner={fx.banner} />
               {Array.from({ length: SIZE * SIZE }, (_, i) => {
                 const display = { r: Math.floor(i / SIZE), c: i % SIZE };
                 const sq = rotateCW(display, view);
@@ -249,6 +255,8 @@ export default function RoomClient({ id }: { id: string }) {
                 );
               })}
             </div>
+            </div>
+            </div>
           ) : (
             <div className="lobbyNote">
               <p>Esperando jugadores ({seatedCount}/4).</p>
@@ -276,6 +284,35 @@ export default function RoomClient({ id }: { id: string }) {
               )}
             </div>
           )}
+
+          {game && (
+            <div className="viewCtl">
+              <span>Vista:</span>
+              <button className={camera.mode === "fixed" ? "on" : ""} onClick={() => camera.setMode("fixed")}>
+                Fija
+              </button>
+              <button className={camera.mode === "free" ? "on" : ""} onClick={() => camera.setMode("free")}>
+                Libre 3D
+              </button>
+              {camera.mode === "free" && (
+                <>
+                  <button title="Girar a la izquierda" onClick={() => camera.turn(-90)}>
+                    ⟲
+                  </button>
+                  <button title="Girar a la derecha" onClick={() => camera.turn(90)}>
+                    ⟳
+                  </button>
+                  <button onClick={camera.reset}>Centrar</button>
+                </>
+              )}
+            </div>
+          )}
+
+          <TestPanel
+            inject={fx.inject}
+            roomId={id}
+            emptySeats={room.status === "lobby" ? room.seats.flatMap((s, i) => (s ? [] : [i])) : []}
+          />
 
           <ul className="seats">
             {room.seats.map((s, i) => {
