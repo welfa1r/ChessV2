@@ -24,6 +24,9 @@ Hecho con **Next.js 16 + TypeScript**, listo para desplegar en **Vercel**.
 
 ## Piezas 3D y cinemáticas (Blender)
 
+- La partida se juega en un **tablero 3D en tiempo real** (three.js, `components/board3d/Board3D.tsx`): marco lacado, casillas en relieve, borde y aura del color del turno, piezas 3D de `public/models/pieces.glb` (exportadas con `scripts/blender/export_pieces_glb.py`), movimiento con salto en arco y capturas que salen despedidas.
+- Vista **Fija** (detrás de tu lado) o **Libre 3D** (arrastra para girar, rueda para zoom). Si el navegador no tiene WebGL, o con `?plano` en la URL, se usa el tablero plano.
+
 - Las piezas del tablero son renders de Blender en `public/pieces/<color>-<tipo>.webp`. Scripts para volver a generarlas en `scripts/blender/`.
 - Al coronar o ganar sale una cinemática de "invocación" (`components/fx/cinematics/Summon.tsx`): la pieza cae girando, rebota y estalla un anillo de energía. El anillo es una tira de 18 fotogramas renderizada con Blender (`scripts/blender/render_ring.py` → `public/fx/ring-sheet.webp`).
 - Para volver a renderizar el anillo: `blender -b -P scripts/blender/render_ring.py -- salida 18 384` y unir los fotogramas en una tira horizontal.

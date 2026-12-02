@@ -1,0 +1,710 @@
+"use client";
+
+// Tablero 3D en tiempo real (three.js / WebGL).
+// - Tablero en cruz con cuerpo de madera lacada, casillas en relieve, borde que brilla con el color del turno.
+// - Piezas 3D de chess.glb (public/models/pieces.glb) teñidas con el color de cada reino.
+// - Movimiento con salto en arco, capturas que salen despedidas, caída de las piezas al empezar.
+// - Vista fija desde tu lado o cámara libre (arrastrar para girar, rueda para zoom).
+// Es solo presentación: los clics se pasan a RoomClient, que habla con el servidor como siempre.
+
+import { useEffect, useRef } from "react";
+import * as THREE from "three";
+import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
+import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
+import { RoomEnvironment } from "three/examples/jsm/environments/RoomEnvironment.js";
+import { PLAYER_COLORS, SIZE, onBoard, type Board, type Player, type Sq } from "@/lib/chess4";
+import type { BurstFx } from "../fx/useGameFx";
+import type { ViewMode } from "../useBoardCamera";
+
+export interface Board3DProps {
+  board: Board;
+  lastMove: { from: Sq; to: Sq } | null;
+  turn: Player;
+  view: Player;
+  selected: Sq | null;
+  targets: Sq[];
+  checks: Sq[];
+  mine: Player | null;
+  mode: ViewMode;
+  camCmd: { key: number; kind: "turn" | "reset"; deg?: number } | null;
+  intro: number;
+  shake: number;
+  burst: BurstFx | null;
+  onSquare: (sq: Sq) => void;
+  onError: () => void;
+}
+
+const PIECE_SCALE = 7.6;
+const H = SIZE / 2 - 0.5; // 6.5
+const SQ_TOP = 0.1;
+const wx = (c: number) => c - H;
+const wz = (r: number) => r - H;
+const reduced = () => typeof window !== "undefined" && window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+
+// Hacia dónde está el lado de cada jugador (rojo abajo = +z, luego giro horario).
+const HOME_ANGLE = [0, -Math.PI / 2, Math.PI, Math.PI / 2];
+
+type Tween = { t: number; dur: number; step: (k: number) => void; done?: () => void };
+interface PieceObj {
+  root: THREE.Group;
+  o: Player;
+  t: string;
+}
+
+function bodyMaterial(hex: string) {
+  const m = new THREE.MeshPhysicalMaterial({
+    color: new THREE.Color(hex),
+    roughness: 0.36,
+    metalness: 0.1,
+    clearcoat: 1,
+    clearcoatRoughness: 0.05,
+  });
+  // Degradado vertical: oscuro y saturado abajo, más claro arriba (como el modelo original).
+  m.onBeforeCompile = (s) => {
+    s.vertexShader = s.vertexShader
+      .replace("#include <common>", "#include <common>\nvarying float vH;")
+      .replace("#include <begin_vertex>", "#include <begin_vertex>\nvH = position.y;");
+    s.fragmentShader = s.fragmentShader
+      .replace("#include <common>", "#include <common>\nvarying float vH;")
+      .replace("#include <color_fragment>", "#include <color_fragment>\ndiffuseColor.rgb *= mix(0.18, 1.15, smoothstep(0.0, 0.27, vH));");
+  };
+  return m;
+}
+
+function crossShape(m: number) {
+  const s = (v: number) => Math.sign(v) * (Math.abs(v) + m);
+  const pts = [
+    [-4, -7], [4, -7], [4, -4], [7, -4], [7, 4], [4, 4], [4, 7], [-4, 7], [-4, 4], [-7, 4], [-7, -4], [-4, -4],
+  ].map(([x, y]) => new THREE.Vector2(s(x), s(y)));
+  return new THREE.Shape(pts);
+}
+
+export default function Board3D(props: Board3DProps) {
+  const hostRef = useRef<HTMLDivElement>(null);
+  const propsRef = useRef(props);
+  propsRef.current = props;
+  const api = useRef<{
+    sync: (p: Board3DProps, prev: Board3DProps | null) => void;
+    setMode: (m: ViewMode, view: Player) => void;
+    cmd: (c: NonNullable<Board3DProps["camCmd"]>) => void;
+    intro: () => void;
+    shake: () => void;
+    burst: (b: BurstFx) => void;
+  } | null>(null);
+  const prevProps = useRef<Board3DProps | null>(null);
+
+  // ---------- Montaje de la escena (una vez) ----------
+  useEffect(() => {
+    const host = hostRef.current!;
+    let renderer: THREE.WebGLRenderer;
+    try {
+      renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, powerPreference: "high-performance" });
+    } catch {
+      propsRef.current.onError();
+      return;
+    }
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    renderer.outputColorSpace = THREE.SRGBColorSpace;
+    renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    renderer.toneMappingExposure = 1.05;
+    renderer.shadowMap.enabled = true;
+    renderer.shadowMap.type = THREE.PCFShadowMap;
+    host.appendChild(renderer.domElement);
+
+    const scene = new THREE.Scene();
+    const pmrem = new THREE.PMREMGenerator(renderer);
+    scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+    scene.environmentIntensity = 0.4;
+
+    const camera = new THREE.PerspectiveCamera(38, 1, 0.1, 200);
+    const controls = new OrbitControls(camera, renderer.domElement);
+    controls.enableDamping = true;
+    controls.dampingFactor = 0.08;
+    controls.enablePan = false;
+    controls.minDistance = 11;
+    controls.maxDistance = 34;
+    controls.maxPolarAngle = Math.PI * 0.46;
+    controls.target.set(0, 0, 0);
+
+    // ---------- Luces ----------
+    scene.add(new THREE.HemisphereLight(0x8fa6ff, 0x1a0f08, 0.25));
+    const key = new THREE.DirectionalLight(0xffe2b8, 2.1);
+    key.position.set(-8, 16, 9);
+    key.castShadow = true;
+    key.shadow.mapSize.set(2048, 2048);
+    key.shadow.camera.left = key.shadow.camera.bottom = -10;
+    key.shadow.camera.right = key.shadow.camera.top = 10;
+    key.shadow.bias = -0.0004;
+    key.shadow.radius = 4;
+    scene.add(key);
+    const rim = new THREE.DirectionalLight(0xbcd2ff, 1.4);
+    rim.position.set(9, 7, -12);
+    scene.add(rim);
+    const sideLights = PLAYER_COLORS.map((hex, p) => {
+      const l = new THREE.PointLight(new THREE.Color(hex), 18, 16, 1.6);
+      const a = HOME_ANGLE[p];
+      l.position.set(Math.sin(a) * 9.5, 2.2, Math.cos(a) * 9.5);
+      scene.add(l);
+      return l;
+    });
+
+    // ---------- Tablero ----------
+    const frameMat = new THREE.MeshPhysicalMaterial({ color: 0x2b170d, roughness: 0.45, clearcoat: 0.9, clearcoatRoughness: 0.12 });
+    const frameGeo = new THREE.ExtrudeGeometry(crossShape(0.55), { depth: 0.9, bevelEnabled: true, bevelThickness: 0.12, bevelSize: 0.12, bevelSegments: 3, curveSegments: 1 });
+    frameGeo.rotateX(-Math.PI / 2);
+    frameGeo.translate(0, -0.9 - 0.12, 0); // la parte de arriba (con bisel) queda en y=0
+    const frame = new THREE.Mesh(frameGeo, frameMat);
+    frame.receiveShadow = true;
+    frame.castShadow = true;
+    scene.add(frame);
+    // Zócalo dorado bajo el marco
+    const plinth = new THREE.Mesh(
+      (() => {
+        const g = new THREE.ExtrudeGeometry(crossShape(0.75), { depth: 0.25, bevelEnabled: true, bevelThickness: 0.05, bevelSize: 0.05, bevelSegments: 2 });
+        g.rotateX(-Math.PI / 2);
+        g.translate(0, -1.35, 0);
+        return g;
+      })(),
+      new THREE.MeshPhysicalMaterial({ color: 0x9a7430, metalness: 0.85, roughness: 0.3, clearcoat: 0.4 }),
+    );
+    plinth.receiveShadow = true;
+    scene.add(plinth);
+
+    // Borde que brilla con el color del turno
+    const glowMat = new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.9, toneMapped: false });
+    const glow = new THREE.Group();
+    {
+      const sh = crossShape(0.42);
+      const pts = sh.getPoints();
+      for (let i = 0; i < pts.length; i++) {
+        const a = pts[i], b = pts[(i + 1) % pts.length];
+        const len = a.distanceTo(b);
+        const bar = new THREE.Mesh(new THREE.BoxGeometry(len + 0.06, 0.05, 0.06), glowMat);
+        bar.position.set((a.x + b.x) / 2, 0.03, -(a.y + b.y) / 2);
+        bar.rotation.y = Math.atan2(b.y - a.y, b.x - a.x);
+        glow.add(bar);
+      }
+    }
+    scene.add(glow);
+
+    // Casillas en relieve (instanciadas)
+    const cells: Sq[] = [];
+    for (let r = 0; r < SIZE; r++) for (let c = 0; c < SIZE; c++) if (onBoard(r, c)) cells.push({ r, c });
+    const cellIndex = new Map(cells.map((s, i) => [s.r * SIZE + s.c, i]));
+    const cellGeo = new THREE.BoxGeometry(0.97, 0.16, 0.97);
+    cellGeo.translate(0, SQ_TOP - 0.08, 0);
+    const cellMat = new THREE.MeshPhysicalMaterial({ roughness: 0.3, clearcoat: 0.8, clearcoatRoughness: 0.08 });
+    const cellMesh = new THREE.InstancedMesh(cellGeo, cellMat, cells.length);
+    cellMesh.receiveShadow = true;
+    const LIGHT = new THREE.Color(0xd8c6a0), DARK = new THREE.Color(0x5a3320);
+    const m4 = new THREE.Matrix4();
+    cells.forEach((s, i) => {
+      m4.makeTranslation(wx(s.c), 0, wz(s.r));
+      cellMesh.setMatrixAt(i, m4);
+      cellMesh.setColorAt(i, (s.r + s.c) % 2 ? DARK : LIGHT);
+    });
+    scene.add(cellMesh);
+
+    // Marcadores de jugadas posibles
+    const dotMat = new THREE.MeshBasicMaterial({ color: 0x8fd0ff, transparent: true, opacity: 0.85, toneMapped: false });
+    const dots = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.16, 0.16, 0.03, 24), dotMat, 64);
+    const rings = new THREE.InstancedMesh(new THREE.TorusGeometry(0.42, 0.045, 8, 40).rotateX(Math.PI / 2), dotMat, 64);
+    dots.count = rings.count = 0;
+    scene.add(dots, rings);
+
+    // Partículas flotando (polvo mágico con los colores de los reinos)
+    const MOTES = 260;
+    const moteGeo = new THREE.BufferGeometry();
+    const mpos = new Float32Array(MOTES * 3), mcol = new Float32Array(MOTES * 3), mspd = new Float32Array(MOTES);
+    for (let i = 0; i < MOTES; i++) {
+      mpos[i * 3] = (Math.random() - 0.5) * 20;
+      mpos[i * 3 + 1] = Math.random() * 7;
+      mpos[i * 3 + 2] = (Math.random() - 0.5) * 20;
+      const col = new THREE.Color(PLAYER_COLORS[i % 4]).lerp(new THREE.Color(0xffffff), 0.35);
+      mcol.set([col.r, col.g, col.b], i * 3);
+      mspd[i] = 0.15 + Math.random() * 0.35;
+    }
+    moteGeo.setAttribute("position", new THREE.BufferAttribute(mpos, 3));
+    moteGeo.setAttribute("color", new THREE.BufferAttribute(mcol, 3));
+    const motes = new THREE.Points(
+      moteGeo,
+      new THREE.PointsMaterial({ size: 0.07, vertexColors: true, transparent: true, opacity: 0.75, depthWrite: false, blending: THREE.AdditiveBlending }),
+    );
+    scene.add(motes);
+
+    // Suelo que recibe la sombra del tablero
+    const floor = new THREE.Mesh(new THREE.CircleGeometry(30, 48).rotateX(-Math.PI / 2), new THREE.ShadowMaterial({ opacity: 0.45 }));
+    floor.position.y = -1.42;
+    floor.receiveShadow = true;
+    scene.add(floor);
+
+    // Aura del color del turno bajo el tablero
+    const auraTex = (() => {
+      const cv = document.createElement("canvas");
+      cv.width = cv.height = 128;
+      const g = cv.getContext("2d")!;
+      const grd = g.createRadialGradient(64, 64, 0, 64, 64, 64);
+      grd.addColorStop(0, "rgba(255,255,255,0.9)");
+      grd.addColorStop(0.45, "rgba(255,255,255,0.35)");
+      grd.addColorStop(1, "rgba(255,255,255,0)");
+      g.fillStyle = grd;
+      g.fillRect(0, 0, 128, 128);
+      return new THREE.CanvasTexture(cv);
+    })();
+    const auraMat = new THREE.MeshBasicMaterial({ map: auraTex, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, opacity: 0.5, toneMapped: false });
+    const aura = new THREE.Mesh(new THREE.PlaneGeometry(24, 24).rotateX(-Math.PI / 2), auraMat);
+    aura.position.y = -1.4;
+    scene.add(aura);
+
+    // ---------- Piezas ----------
+    const bodyMats = PLAYER_COLORS.map(bodyMaterial);
+    const baseMat = new THREE.MeshPhysicalMaterial({ color: 0x17121c, metalness: 0.7, roughness: 0.28, clearcoat: 1, clearcoatRoughness: 0.05 });
+    const templates = new Map<string, THREE.Object3D>();
+    const pieces = new Map<number, PieceObj>();
+    const pieceLayer = new THREE.Group();
+    scene.add(pieceLayer);
+
+    function makePiece(o: Player, t: string): PieceObj {
+      const root = new THREE.Group();
+      const tpl = templates.get(t);
+      if (tpl) {
+        const m = tpl.clone(true);
+        m.position.set(0, 0, 0);
+        m.rotation.set(0, 0, 0);
+        m.traverse((ch) => {
+          const mesh = ch as THREE.Mesh;
+          if (!mesh.isMesh) return;
+          const name = (Array.isArray(mesh.material) ? mesh.material[0] : mesh.material)?.name ?? "";
+          mesh.material = name.startsWith("base") ? baseMat : bodyMats[o];
+          mesh.castShadow = true;
+          mesh.receiveShadow = true;
+        });
+        m.scale.setScalar(PIECE_SCALE);
+        // Cada ejército mira hacia el centro del tablero
+        m.rotation.y = HOME_ANGLE[o] + Math.PI;
+        root.add(m);
+      }
+      root.userData = { o, t };
+      return { root, o, t };
+    }
+
+    // ---------- Animaciones ----------
+    let tweens: Tween[] = [];
+    const tween = (dur: number, step: Tween["step"], done?: () => void) => {
+      const tw = { t: 0, dur: reduced() ? Math.min(dur, 0.05) : dur, step, done };
+      tweens.push(tw);
+      return tw;
+    };
+    const easeInOut = (k: number) => (k < 0.5 ? 4 * k * k * k : 1 - Math.pow(-2 * k + 2, 3) / 2);
+    const easeOutBack = (k: number) => 1 + 2.2 * Math.pow(k - 1, 3) + 1.2 * Math.pow(k - 1, 2);
+
+    const sparks: { pts: THREE.Points; vel: Float32Array; life: number }[] = [];
+    function spawnBurst(at: Sq, hex: string, n = 70) {
+      const g = new THREE.BufferGeometry();
+      const pos = new Float32Array(n * 3), vel = new Float32Array(n * 3);
+      for (let i = 0; i < n; i++) {
+        pos.set([wx(at.c), 0.6, wz(at.r)], i * 3);
+        const a = Math.random() * Math.PI * 2, up = 2 + Math.random() * 5, sp = 1.5 + Math.random() * 4;
+        vel.set([Math.cos(a) * sp, up, Math.sin(a) * sp], i * 3);
+      }
+      g.setAttribute("position", new THREE.BufferAttribute(pos, 3));
+      const pts = new THREE.Points(g, new THREE.PointsMaterial({ color: new THREE.Color(hex).lerp(new THREE.Color(0xffffff), 0.25), size: 0.16, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, toneMapped: false }));
+      scene.add(pts);
+      sparks.push({ pts, vel, life: 1 });
+    }
+
+    function removeWithFx(obj: PieceObj, kind: "captured" | "vanish") {
+      const r = obj.root;
+      const start = r.position.clone();
+      const dir = new THREE.Vector3(Math.random() - 0.5, 0, Math.random() - 0.5).normalize();
+      tween(
+        kind === "captured" ? 0.7 : 1.1,
+        (k) => {
+          if (kind === "captured") {
+            r.position.set(start.x + dir.x * k * 3, start.y + Math.sin(k * Math.PI) * 2.2 - k * k * 1.5, start.z + dir.z * k * 3);
+            r.rotation.x = k * 5;
+            r.rotation.z = k * 3;
+            r.scale.setScalar(1 - k * 0.9);
+          } else {
+            r.position.y = start.y - k * 1.2;
+            r.scale.setScalar(1 - k * 0.6);
+          }
+        },
+        () => pieceLayer.remove(r),
+      );
+    }
+
+    function placeAll(b: Board) {
+      for (const [, obj] of pieces) pieceLayer.remove(obj.root);
+      pieces.clear();
+      b.forEach((row, r) =>
+        row.forEach((p, c) => {
+          if (!p) return;
+          const obj = makePiece(p.o, p.t);
+          obj.root.position.set(wx(c), SQ_TOP, wz(r));
+          pieceLayer.add(obj.root);
+          pieces.set(r * SIZE + c, obj);
+        }),
+      );
+    }
+
+    // Reconciliación: anima lo que ha cambiado entre dos tableros.
+    function syncBoard(b: Board, lm: Board3DProps["lastMove"], prevLm: Board3DProps["lastMove"]) {
+      const next = new Map<number, PieceObj>();
+      const moved = lm && (!prevLm || prevLm.from.r !== lm.from.r || prevLm.from.c !== lm.from.c || prevLm.to.r !== lm.to.r || prevLm.to.c !== lm.to.c);
+      if (moved && lm) {
+        const fromK = lm.from.r * SIZE + lm.from.c, toK = lm.to.r * SIZE + lm.to.c;
+        const mover = pieces.get(fromK);
+        const victim = pieces.get(toK);
+        const now = b[lm.to.r][lm.to.c];
+        if (victim && victim !== mover) {
+          pieces.delete(toK);
+          // La víctima sale despedida justo cuando llega el atacante
+          setTimeout(() => removeWithFx(victim, "captured"), 260);
+        }
+        if (mover && now) {
+          pieces.delete(fromK);
+          let obj = mover;
+          const sx = wx(lm.from.c), sz = wz(lm.from.r), ex = wx(lm.to.c), ez = wz(lm.to.r);
+          const dist = Math.hypot(ex - sx, ez - sz);
+          const arc = mover.t === "N" ? 1.6 : 0.35 + dist * 0.12;
+          const dur = 0.32 + Math.min(dist, 8) * 0.035;
+          tween(dur, (k) => {
+            const e = easeInOut(k);
+            obj.root.position.set(sx + (ex - sx) * e, SQ_TOP + Math.sin(Math.PI * e) * arc, sz + (ez - sz) * e);
+            const sq = 1 + Math.sin(Math.PI * k) * 0.08;
+            obj.root.scale.set(1 / Math.sqrt(sq), sq, 1 / Math.sqrt(sq));
+          }, () => {
+            // Pequeño rebote al aterrizar
+            tween(0.18, (k) => {
+              const s = 1 - Math.sin(Math.PI * k) * 0.08;
+              obj.root.scale.set(1 + (1 - s) * 0.6, s, 1 + (1 - s) * 0.6);
+            });
+            if (now.t !== obj.t) {
+              // Coronación: cambia el modelo
+              const np = makePiece(now.o, now.t);
+              np.root.position.copy(obj.root.position);
+              pieceLayer.remove(obj.root);
+              pieceLayer.add(np.root);
+              const key = lm.to.r * SIZE + lm.to.c;
+              if (pieces.get(key) === obj) pieces.set(key, np);
+              obj = np;
+              tween(0.5, (k) => np.root.scale.setScalar(easeOutBack(k)));
+            }
+          });
+          next.set(toK, obj);
+        }
+      }
+      b.forEach((row, r) =>
+        row.forEach((p, c) => {
+          if (!p) return;
+          const k = r * SIZE + c;
+          if (next.has(k)) return;
+          const cur = pieces.get(k);
+          if (cur && cur.o === p.o && cur.t === p.t) {
+            next.set(k, cur);
+            pieces.delete(k);
+            return;
+          }
+          const obj = makePiece(p.o, p.t);
+          obj.root.position.set(wx(c), SQ_TOP, wz(r));
+          pieceLayer.add(obj.root);
+          obj.root.scale.setScalar(0.01);
+          tween(0.35, (kk) => obj.root.scale.setScalar(Math.max(0.01, easeOutBack(kk))));
+          next.set(k, obj);
+        }),
+      );
+      // Lo que queda ya no existe: piezas de un jugador eliminado o capturas no vistas
+      for (const [, obj] of pieces) removeWithFx(obj, "vanish");
+      pieces.clear();
+      for (const [k, v] of next) pieces.set(k, v);
+    }
+
+    // ---------- Cámara ----------
+    let mode: ViewMode = "fixed";
+    let view: Player = 0;
+    let camTween: Tween | null = null;
+    const sph = new THREE.Spherical(24, 0.72, 0);
+    function fixedPose(v: Player) {
+      return new THREE.Spherical(25, 0.66, HOME_ANGLE[v]);
+    }
+    function flyTo(target: THREE.Spherical, dur = 0.9) {
+      const from = new THREE.Spherical().setFromVector3(camera.position.clone().sub(controls.target));
+      let dTheta = target.theta - from.theta;
+      dTheta = Math.atan2(Math.sin(dTheta), Math.cos(dTheta));
+      if (camTween) camTween.t = camTween.dur;
+      camTween = tween(dur, (k) => {
+        const e = easeInOut(k);
+        sph.set(from.radius + (target.radius - from.radius) * e, from.phi + (target.phi - from.phi) * e, from.theta + dTheta * e);
+        camera.position.setFromSpherical(sph).add(controls.target);
+        camera.lookAt(controls.target);
+      }, () => (camTween = null));
+    }
+    camera.position.setFromSpherical(fixedPose(0));
+    camera.lookAt(0, 0, 0);
+
+    // ---------- Interacción ----------
+    const ray = new THREE.Raycaster();
+    const ptr = new THREE.Vector2();
+    const plane = new THREE.Plane(new THREE.Vector3(0, 1, 0), -SQ_TOP);
+    let down: { x: number; y: number } | null = null;
+    let hover: Sq | null = null;
+    function pick(e: PointerEvent): Sq | null {
+      const rect = renderer.domElement.getBoundingClientRect();
+      ptr.set(((e.clientX - rect.left) / rect.width) * 2 - 1, -((e.clientY - rect.top) / rect.height) * 2 + 1);
+      ray.setFromCamera(ptr, camera);
+      // Primero las piezas (son altas), luego el plano del tablero
+      const hit = ray.intersectObjects(pieceLayer.children, true)[0];
+      if (hit) {
+        let o: THREE.Object3D | null = hit.object;
+        while (o && o.parent !== pieceLayer) o = o.parent;
+        for (const [k, v] of pieces) if (v.root === o) return { r: Math.floor(k / SIZE), c: k % SIZE };
+      }
+      const p = new THREE.Vector3();
+      if (!ray.ray.intersectPlane(plane, p)) return null;
+      const sq = { r: Math.round(p.z + H), c: Math.round(p.x + H) };
+      return onBoard(sq.r, sq.c) ? sq : null;
+    }
+    const el = renderer.domElement;
+    const onDown = (e: PointerEvent) => (down = { x: e.clientX, y: e.clientY });
+    const onUp = (e: PointerEvent) => {
+      if (down && Math.hypot(e.clientX - down.x, e.clientY - down.y) < 6) {
+        const sq = pick(e);
+        if (sq) propsRef.current.onSquare(sq);
+      }
+      down = null;
+    };
+    const onMove = (e: PointerEvent) => {
+      if (down) return;
+      hover = pick(e);
+      el.style.cursor = hover ? "pointer" : mode === "free" ? "grab" : "default";
+    };
+    const onLeave = () => (hover = null);
+    el.addEventListener("pointerdown", onDown);
+    el.addEventListener("pointerup", onUp);
+    el.addEventListener("pointermove", onMove);
+    el.addEventListener("pointerleave", onLeave);
+
+    // ---------- Colores de casillas (selección, última jugada, jaque, hover) ----------
+    const SEL = new THREE.Color(0x5aa0ff), LAST = new THREE.Color(0xf2c94c), CHECK = new THREE.Color(0xff3030), HOVER = new THREE.Color(0xffffff);
+    const tmp = new THREE.Color();
+    function paintCells(time: number) {
+      const p = propsRef.current;
+      cells.forEach((s, i) => {
+        tmp.copy((s.r + s.c) % 2 ? DARK : LIGHT);
+        const lm = p.lastMove;
+        if (lm && ((lm.from.r === s.r && lm.from.c === s.c) || (lm.to.r === s.r && lm.to.c === s.c))) tmp.lerp(LAST, 0.45);
+        if (p.selected && p.selected.r === s.r && p.selected.c === s.c) tmp.lerp(SEL, 0.65);
+        if (p.checks.some((k) => k.r === s.r && k.c === s.c)) tmp.lerp(CHECK, 0.55 + 0.3 * Math.sin(time * 8));
+        if (hover && hover.r === s.r && hover.c === s.c) tmp.lerp(HOVER, 0.18);
+        cellMesh.setColorAt(i, tmp);
+      });
+      cellMesh.instanceColor!.needsUpdate = true;
+    }
+    function placeMarkers(time: number) {
+      const p = propsRef.current;
+      let nd = 0, nr = 0;
+      const bob = 1 + Math.sin(time * 5) * 0.12;
+      for (const t of p.targets) {
+        const occupied = !!p.board[t.r]?.[t.c];
+        m4.compose(new THREE.Vector3(wx(t.c), SQ_TOP + 0.02, wz(t.r)), new THREE.Quaternion(), new THREE.Vector3(bob, 1, bob));
+        if (occupied) rings.setMatrixAt(nr++, m4);
+        else dots.setMatrixAt(nd++, m4);
+      }
+      dots.count = nd;
+      rings.count = nr;
+      dots.instanceMatrix.needsUpdate = rings.instanceMatrix.needsUpdate = true;
+    }
+
+    // ---------- Bucle de render (60 fps o lo que dé la pantalla) ----------
+    const timer = new THREE.Timer();
+    let shakeT = 0;
+    const turnCol = new THREE.Color();
+    renderer.setAnimationLoop(() => {
+      timer.update();
+      const dt = Math.min(timer.getDelta(), 0.05);
+      const time = timer.getElapsed();
+      const p = propsRef.current;
+      // tweens
+      const live: Tween[] = [];
+      for (const tw of tweens) {
+        tw.t += dt;
+        const k = Math.min(1, tw.t / tw.dur);
+        tw.step(k);
+        if (k >= 1) tw.done?.();
+        else live.push(tw);
+      }
+      tweens = live;
+      // chispas
+      for (let i = sparks.length - 1; i >= 0; i--) {
+        const s = sparks[i];
+        s.life -= dt * 1.1;
+        const pos = s.pts.geometry.attributes.position as THREE.BufferAttribute;
+        for (let j = 0; j < pos.count; j++) {
+          s.vel[j * 3 + 1] -= 9 * dt;
+          pos.array[j * 3] += s.vel[j * 3] * dt;
+          pos.array[j * 3 + 1] = Math.max(SQ_TOP, pos.array[j * 3 + 1] + s.vel[j * 3 + 1] * dt);
+          pos.array[j * 3 + 2] += s.vel[j * 3 + 2] * dt;
+        }
+        pos.needsUpdate = true;
+        (s.pts.material as THREE.PointsMaterial).opacity = Math.max(0, s.life);
+        if (s.life <= 0) {
+          scene.remove(s.pts);
+          s.pts.geometry.dispose();
+          sparks.splice(i, 1);
+        }
+      }
+      // polvo flotante
+      const mp = moteGeo.attributes.position as THREE.BufferAttribute;
+      for (let i = 0; i < MOTES; i++) {
+        mp.array[i * 3 + 1] += mspd[i] * dt;
+        mp.array[i * 3] += Math.sin(time * 0.6 + i) * 0.003;
+        if (mp.array[i * 3 + 1] > 7) mp.array[i * 3 + 1] = 0;
+      }
+      mp.needsUpdate = true;
+      // borde y luz del turno
+      turnCol.set(PLAYER_COLORS[p.turn]);
+      glowMat.color.copy(turnCol).multiplyScalar(1.4 + Math.sin(time * 3) * 0.4);
+      auraMat.color.lerp(turnCol, Math.min(1, dt * 3));
+      auraMat.opacity = 0.32 + Math.sin(time * 1.5) * 0.06;
+      sideLights.forEach((l, i) => (l.intensity += ((i === p.turn ? 40 : 10) - l.intensity) * Math.min(1, dt * 4)));
+      paintCells(time);
+      placeMarkers(time);
+      if (mode === "free" && !camTween) controls.update();
+      // sacudida
+      let saved: THREE.Vector3 | null = null;
+      if (shakeT > 0) {
+        shakeT -= dt;
+        const a = Math.max(0, shakeT) * 0.7;
+        saved = camera.position.clone();
+        camera.position.x += (Math.random() - 0.5) * a;
+        camera.position.y += (Math.random() - 0.5) * a;
+      }
+      renderer.render(scene, camera);
+      if (saved) camera.position.copy(saved);
+    });
+
+    // ---------- Tamaño ----------
+    const resize = () => {
+      const w = host.clientWidth, h = host.clientHeight;
+      if (!w || !h) return;
+      renderer.setSize(w, h);
+      camera.aspect = w / h;
+      // En pantallas estrechas alejamos la cámara para que quepa el tablero
+      camera.fov = w / h < 1 ? 38 + (1 - w / h) * 30 : 38;
+      camera.updateProjectionMatrix();
+    };
+    const ro = new ResizeObserver(resize);
+    ro.observe(host);
+    resize();
+
+    // ---------- API para los efectos de React ----------
+    let ready = false;
+    api.current = {
+      sync: (np, prev) => {
+        if (!ready) return;
+        if (!prev) placeAll(np.board);
+        else syncBoard(np.board, np.lastMove, prev.lastMove);
+      },
+      setMode: (m, v) => {
+        const changedView = v !== view;
+        mode = m;
+        view = v;
+        controls.enabled = m === "free";
+        el.style.cursor = m === "free" ? "grab" : "default";
+        if (m === "fixed" || changedView) flyTo(fixedPose(v));
+      },
+      cmd: (c) => {
+        if (c.kind === "reset") return flyTo(fixedPose(view));
+        const cur = new THREE.Spherical().setFromVector3(camera.position.clone().sub(controls.target));
+        flyTo(new THREE.Spherical(cur.radius, cur.phi, cur.theta + ((c.deg ?? 90) * Math.PI) / 180), 0.7);
+      },
+      intro: () => {
+        let i = 0;
+        const bounce = (x: number) => {
+          const n = 7.5625, d = 2.75;
+          if (x < 1 / d) return n * x * x;
+          if (x < 2 / d) return n * (x -= 1.5 / d) * x + 0.75;
+          if (x < 2.5 / d) return n * (x -= 2.25 / d) * x + 0.9375;
+          return n * (x -= 2.625 / d) * x + 0.984375;
+        };
+        for (const [, obj] of pieces) {
+          const r = obj.root, delay = (i++ % 64) * 0.014, total = 0.8 + delay;
+          r.position.y = SQ_TOP + 9;
+          tween(total, (k) => {
+            const kk = Math.max(0, (k * total - delay) / 0.8);
+            r.position.y = SQ_TOP + (1 - bounce(Math.min(1, kk))) * 9;
+          });
+        }
+      },
+      shake: () => (shakeT = 0.35),
+      burst: (b) => spawnBurst(b.at, b.color),
+    };
+
+    // Solo en desarrollo: para las pruebas automáticas (pasar de casilla a píxel en pantalla).
+    if (process.env.NODE_ENV !== "production")
+      (window as unknown as { __b3d?: unknown }).__b3d = (r: number, c: number) => {
+        const v = new THREE.Vector3(wx(c), SQ_TOP, wz(r)).project(camera);
+        const rect = el.getBoundingClientRect();
+        return { x: rect.left + ((v.x + 1) / 2) * rect.width, y: rect.top + ((1 - v.y) / 2) * rect.height };
+      };
+
+    new GLTFLoader().load(
+      "/models/pieces.glb",
+      (gltf) => {
+        for (const t of ["K", "Q", "R", "B", "N", "P"]) {
+          const o = gltf.scene.getObjectByName(t);
+          if (o) templates.set(t, o);
+        }
+        ready = true;
+        const p = propsRef.current;
+        placeAll(p.board);
+        api.current?.setMode(p.mode, p.view);
+      },
+      undefined,
+      () => propsRef.current.onError(),
+    );
+
+    return () => {
+      renderer.setAnimationLoop(null);
+      ro.disconnect();
+      el.removeEventListener("pointerdown", onDown);
+      el.removeEventListener("pointerup", onUp);
+      el.removeEventListener("pointermove", onMove);
+      el.removeEventListener("pointerleave", onLeave);
+      controls.dispose();
+      pmrem.dispose();
+      renderer.dispose();
+      host.removeChild(el);
+      api.current = null;
+    };
+  }, []);
+
+  // ---------- Reaccionar a cambios ----------
+  useEffect(() => {
+    api.current?.sync(props, prevProps.current);
+    prevProps.current = props;
+  }, [props.board]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  useEffect(() => {
+    api.current?.setMode(props.mode, props.view);
+  }, [props.mode, props.view]);
+
+  useEffect(() => {
+    if (props.camCmd) api.current?.cmd(props.camCmd);
+  }, [props.camCmd]);
+
+  useEffect(() => {
+    if (props.intro) api.current?.intro();
+  }, [props.intro]);
+
+  useEffect(() => {
+    if (props.shake) api.current?.shake();
+  }, [props.shake]);
+
+  useEffect(() => {
+    if (props.burst) api.current?.burst(props.burst);
+  }, [props.burst]);
+
+  return <div ref={hostRef} className="board3d" />;
+}

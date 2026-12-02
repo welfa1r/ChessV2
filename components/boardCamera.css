@@ -1,45 +1,28 @@
-/* Cámara del tablero (ver useBoardCamera.ts) */
-.boardCam {
-  width: min(100%, calc(100vh - 90px));
-  display: flex;
-  justify-content: center;
-  touch-action: none;
-}
+/* Tablero 3D (components/board3d/Board3D.tsx) */
 .boardCam {
   position: relative;
-}
-.boardCam .board {
   width: 100%;
+  height: calc(100vh - 90px);
+  min-height: 420px;
 }
-.boardCam.free {
-  perspective: 1400px;
-  perspective-origin: 50% 30%;
-  cursor: grab;
-  user-select: none;
+.board3d {
+  position: absolute;
+  inset: 0;
+  touch-action: none;
 }
-.boardCam.free:active {
-  cursor: grabbing;
-}
-.boardCam.free .boardPivot {
-  transform: scale(var(--zoom)) rotateX(var(--tilt)) rotateZ(var(--spin));
-  transform-style: preserve-3d;
-  transition: transform 0.12s ease-out;
-}
-.boardPivot {
+.board3d canvas {
+  display: block;
   width: 100%;
-}
-.boardCam.free .board,
-.boardCam.free .sq,
-.boardCam.free .piece {
-  transform-style: preserve-3d;
-}
-/* Las piezas se quedan de pie mirando a la cámara */
-.boardCam.free .pieceImg {
-  transform-origin: 50% 88%;
-  transform: rotateZ(calc(-1 * var(--spin))) rotateX(calc(-1 * var(--tilt)));
+  height: 100%;
 }
 .boardCam > .banner {
   z-index: 20;
+}
+/* Tablero plano de respaldo si el navegador no tiene WebGL */
+.boardCam.flat {
+  height: auto;
+  min-height: 0;
+  width: min(100%, calc(100vh - 90px));
 }
 
 .viewCtl {
@@ -50,10 +33,6 @@
 }
 .viewCtl button.on {
   outline: 2px solid currentColor;
-}
-
-.boardCam.free .void {
-  visibility: hidden;
 }
 
 /* Panel de pruebas (TestPanel.tsx) */
@@ -95,8 +74,4 @@
   margin: 0;
   font-size: 12px;
   opacity: 0.6;
-}
-.boardCam.free .board {
-  background: transparent;
-  box-shadow: none;
 }

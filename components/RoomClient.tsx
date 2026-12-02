@@ -25,6 +25,7 @@ import { useGameFx } from "./fx/useGameFx";
 import { useBoardCamera } from "./useBoardCamera";
 import "./boardCamera.css";
 import PieceSprite from "./PieceSprite";
+import Board3D from "./board3d/Board3D";
 import TestPanel from "./TestPanel";
 
 const POLL_MS = 1000;
@@ -53,6 +54,11 @@ export default function RoomClient({ id }: { id: string }) {
   const [muted, setMutedState] = useState(false);
   const fx = useGameFx(room);
   const camera = useBoardCamera();
+  // Tablero 3D (WebGL). Si el navegador no puede, o con ?plano en la URL, se usa el tablero plano.
+  const [use3D, setUse3D] = useState(true);
+  useEffect(() => {
+    if (new URLSearchParams(location.search).has("plano")) setUse3D(false);
+  }, []);
 
   const boardRef = useRef<HTMLDivElement>(null);
   const [introOn, setIntroOn] = useState(false);
@@ -198,9 +204,27 @@ export default function RoomClient({ id }: { id: string }) {
       <div className="layout">
         <section className="boardWrap">
           {game ? (
-            <div className={`boardCam ${camera.mode}`} style={camera.style} {...camera.handlers}>
+            <div className={`boardCam ${use3D ? "" : "flat"}`}>
             <Banner banner={fx.banner} />
-            <div className="boardPivot">
+            {use3D ? (
+              <Board3D
+                board={game.board}
+                lastMove={game.lastMove}
+                turn={game.winner ?? game.turn}
+                view={view}
+                selected={selected}
+                targets={targets}
+                checks={checkedKings}
+                mine={you}
+                mode={camera.mode}
+                camCmd={camera.cmd}
+                intro={fx.intro}
+                shake={fx.shake}
+                burst={fx.burst}
+                onSquare={clickSquare}
+                onError={() => setUse3D(false)}
+              />
+            ) : (
             <div
               ref={boardRef}
               className={["board", introOn && "intro", myTurn && "myTurn"].filter(Boolean).join(" ")}
@@ -255,7 +279,7 @@ export default function RoomClient({ id }: { id: string }) {
                 );
               })}
             </div>
-            </div>
+            )}
             </div>
           ) : (
             <div className="lobbyNote">
