@@ -23,6 +23,11 @@ const VOICE_ID = process.env.VOICE_ID || env.ELEVENLABS_VOICE_ID || "gAbH1UmAjr4
 // Solo la línea de bienvenida sale de este script; el resto de voces de public/voices se generaron aparte.
 export const LINES = {
   welcome: "Cuatro reinos. Un solo trono. Solo uno quedará en pie.",
+  // Momentos especiales de la partida (ver useGameFx).
+  fallen: "¡Un reino ha caído!",
+  duel: "Solo quedan dos. ¡Duelo final!",
+  doublecheck: "¡Doble jaque!",
+  streak: "¡Imparable!",
 };
 
 const api = (path, init = {}) =>

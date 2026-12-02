@@ -25,6 +25,7 @@ interface Voice {
 }
 
 let wanted: MusicTrack | null = null;
+let intense = false; // duelo final: algo más alta y más rápida
 let unlocked = false;
 let muted = false;
 let duckUntil = 0;
@@ -66,7 +67,12 @@ function tick(): void {
     }
     const step = v.rate * dt;
     v.gain = v.gain < v.target ? Math.min(v.target, v.gain + step) : Math.max(v.target, v.gain - step);
-    v.el.volume = Math.max(0, Math.min(1, BASE * duck * v.gain));
+    v.el.volume = Math.max(0, Math.min(1, (intense ? BASE * 1.35 : BASE) * duck * v.gain));
+    const rate = intense ? 1.08 : 1;
+    if (v.el.playbackRate !== rate) {
+      v.el.preservesPitch = true;
+      v.el.playbackRate = rate;
+    }
   }
   // Fuera las copias que ya se apagaron.
   voices = voices.filter((v) => {
@@ -104,6 +110,11 @@ export function unlockMusic(): void {
 export function duckMusic(ms: number): void {
   if (typeof performance === "undefined") return;
   duckUntil = Math.max(duckUntil, performance.now() + ms);
+}
+
+/** Duelo final (quedan 2 reinos): la música sube un poco de volumen y de ritmo. */
+export function setMusicIntensity(on: boolean): void {
+  intense = on;
 }
 
 /** Sincroniza con el botón de silencio. */

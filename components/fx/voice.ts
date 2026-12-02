@@ -4,7 +4,18 @@
 import { isMuted } from "./sfx";
 import { duckMusic } from "./music";
 
-export type VoiceLine = "welcome" | "start" | "check" | "promote" | "eliminated" | "win";
+export type VoiceLine =
+  | "welcome"
+  | "start"
+  | "check"
+  | "promote"
+  | "eliminated"
+  | "win"
+  // Momentos especiales (voz "Rogelio", scripts/voices.mjs).
+  | "fallen"
+  | "duel"
+  | "doublecheck"
+  | "streak";
 
 const cache = new Map<VoiceLine, HTMLAudioElement>();
 let current: HTMLAudioElement | null = null;
@@ -21,7 +32,7 @@ function get(line: VoiceLine): HTMLAudioElement | null {
 }
 
 export function preloadVoices(): void {
-  (["welcome", "start", "check", "promote", "eliminated", "win"] as VoiceLine[]).forEach(get);
+  (["welcome", "start", "check", "promote", "eliminated", "win", "fallen", "duel", "doublecheck", "streak"] as VoiceLine[]).forEach(get);
 }
 
 export function speak(line: VoiceLine, volume = 1): void {

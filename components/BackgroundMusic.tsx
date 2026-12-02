@@ -5,13 +5,14 @@
 
 import { usePathname } from "next/navigation";
 import { useEffect } from "react";
-import { setMusicTrack, unlockMusic } from "./fx/music";
+import { setMusicIntensity, setMusicTrack, unlockMusic } from "./fx/music";
 
 export default function BackgroundMusic() {
   const path = usePathname();
 
   useEffect(() => {
     setMusicTrack(path === "/" ? "menu" : path?.startsWith("/room/") ? "game" : null);
+    setMusicIntensity(false); // el duelo final solo dura dentro de su partida
   }, [path]);
 
   useEffect(() => {
