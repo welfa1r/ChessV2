@@ -38,6 +38,7 @@ Hecho con **Next.js 16 + TypeScript**, listo para desplegar en **Vercel**.
 - Efecto de explosión (`public/models/explosion.glb`): ["Megumin explosion | VFX test 1"](https://sketchfab.com/3d-models/megumin-explosion-vfx-test-1-oxterium-73de28e7b4364ea69ccd84a92608377c) de [oxterium](https://sketchfab.com/oxterium), licencia [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Texturas reducidas a 512 px (`scripts/blender/export_explosion.py`).
 - Tomos de los cuatro reinos (`public/models/tomes.glb`): ["Book Set"](https://sketchfab.com/3d-models/book-set-7a473b60447b4ad0a10b7eb26a0d6757) de [Daemon](https://sketchfab.com/daemon), licencia [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Texturas reducidas a 512 px (`scripts/blender/export_tomes.py`).
 - Círculo mágico rojo (`public/models/magic-ring-red.glb`): ["Magic Ring - Red"](https://sketchfab.com/3d-models/magic-ring-red-08b6d10747ae4319a5d6fb1c2a47be92) de [Noob Model :D](https://sketchfab.com/koontanch), licencia [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Texturas en WebP (`scripts/blender/export_tomes.py`).
+- Anillo holográfico (`public/models/aperture.glb`): ["科技光圈特效 Technology aperture out"](https://sketchfab.com/3d-models/technology-aperture-out-a47045451f1843bfa69105f84b779717) de [Yuki](https://sketchfab.com/SHLER), licencia [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Sin cambios.
 
 ## Desarrollo en local
 
