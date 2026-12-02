@@ -1,6 +1,6 @@
 # Tareas faltantes
 
-Estado al 2 de diciembre de 2026 (último commit revisado: 93aed0f, rama `feature/frontend`). Solo frontend.
+Estado al 2 de diciembre de 2026, 23:50 (rama `feature/frontend`). Solo frontend.
 
 ## Hecho hasta ahora
 
@@ -9,27 +9,30 @@ Estado al 2 de diciembre de 2026 (último commit revisado: 93aed0f, rama `featur
 - Efectos 3D al capturar dama o torre y al coronar en dama: partículas en GPU, piezas que se rompen y cámara de cinemática.
 - Cinemáticas 2D (Ascensión, Caída de la Dama/Torre, Invocación) para el tablero plano.
 - Música de fondo (menú y partida), voces del locutor y panel de pruebas en la sala.
-- Recursos 3D ya preparados en `public/models/` pero **todavía sin usar** en el tablero: `explosion.glb`, `tomes.glb`, `magic-ring-red.glb` y `aperture.glb`.
+- Recursos 3D colocados en el tablero (`components/board3d/vfxModels.ts`): `explosion.glb`, `tomes.glb`, `magic-ring-red.glb` y `aperture.glb`.
+- Arreglado el fallo de la pantalla blanca: los efectos lanzados desde otro efecto se perdían y la luz del destello se quedaba encendida.
 
 ## Pendiente, por prioridad
 
 ### 1. Momentos importantes (efectos grandes)
 
-- [ ] **Cae un reino** (jaque mate, rey capturado o ahogado): círculo mágico bajo su rey y explosión con `explosion.glb`, reproducido a ×2–2,5 (unos 3,5 s). Su ejército se desintegra. Voz `fallen` ("¡Un reino ha caído!").
-- [ ] **Victoria**: cámara que gira alrededor del rey ganador, su tomo se abre y brilla, y confeti dorado. Voz `win`.
+- [x] **Cae un reino**: círculo mágico bajo su rey, explosión con `explosion.glb` (×2,4) y su ejército se rompe en oleada. Título "¡UN REINO HA CAÍDO!".
+  - [ ] Falta enganchar la voz `fallen` (ahora suena la de `eliminated`).
+- [x] **Victoria**: cámara que gira alrededor del rey ganador, su tomo vuela hasta él y brilla, confeti 3D de su color.
 - [ ] **Duelo final** (quedan 2 reinos): aviso épico, voz `duel` y `setMusicIntensity(true)` (ya existe en `components/fx/music.ts`).
-- [ ] **Jaque**: `magic-ring-red.glb` bajo el rey amenazado, girando y latiendo mientras dure el jaque.
+- [x] **Jaque**: `magic-ring-red.glb` bajo el rey amenazado, latiendo mientras dure el jaque.
+  - [ ] Revisar en una partida real que el círculo se ve bien (en el panel de pruebas el bot azul no tiene rey).
 
 ### 2. Recomendables
 
 - [ ] **Doble jaque** (o dos reyes en jaque a la vez): rayo que se divide. Voz `doublecheck`.
 - [ ] **Racha**: el mismo jugador captura en 3 turnos seguidos. Aura de su color en sus piezas. Voz `streak` ("¡Imparable!").
-- [ ] **Inicio de partida**: `aperture.glb` se abre en el trono central y aparecen los 4 ejércitos.
+- [x] **Inicio de partida**: `aperture.glb` se abre en el centro.
 
 ### 3. Detalles que dan vida al tablero
 
-- [ ] Un tomo de `tomes.glb` flotando en la esquina vacía de cada reino (Knight→Azul, Warlock→Rojo, Arcanist→Verde, Blacksmith→Amarillo). Su círculo brilla más en el turno de ese reino.
-- [ ] Selección de pieza: `aperture.glb` pequeño bajo la pieza elegida.
+- [x] Un tomo de `tomes.glb` flotando en la esquina de cada reino (Knight→Azul, Warlock→Rojo, Arcanist→Verde, Blacksmith→Amarillo). Brilla y gira más rápido en su turno.
+- [x] Selección de pieza: `aperture.glb` pequeño bajo la pieza elegida.
 - [ ] Abandono: las piezas del reino se vuelven grises y caen.
 - [ ] Coronación a caballo con un efecto propio, distinto del de la dama.
 
@@ -40,8 +43,8 @@ Estado al 2 de diciembre de 2026 (último commit revisado: 93aed0f, rama `featur
 
 ### 5. Rendimiento y pruebas
 
-- [ ] **Victoria** va a unos 49 fps de media, con tirones de hasta 0,5 s. Revisar el confeti y los efectos 3D a la vez.
-- [ ] **Jaque** tiene un tirón de unos 0,4 s al empezar.
+- [ ] **Victoria**: medir de nuevo. Ya no usa la tormenta de rayos ni el confeti en HTML (ahora es confeti 3D), y los destellos usan un grupo fijo de luces.
+- [ ] **Jaque**: medir de nuevo el tirón al empezar (las luces ya no se crean en cada efecto).
 - [ ] Probar todo en Chrome con GPU y medir FPS (objetivo: 60 o más). Hacer capturas en el momento del impacto de cada efecto.
 
 ### 6. Otros
@@ -56,3 +59,4 @@ Estado al 2 de diciembre de 2026 (último commit revisado: 93aed0f, rama `featur
 1. `npm install` y `npm run dev -- -p 3001`.
 2. Entra en http://localhost:3001 → "Crear partida", siéntate, abre "🧪 Pruebas", pulsa "Rellenar sala" y luego "Empezar partida".
 3. Usa los botones del panel para lanzar cada efecto.
+4. En desarrollo, `?dtmax=0.2` en la URL de la sala hace que los efectos vayan a su ritmo real aunque el ordenador vaya lento.
