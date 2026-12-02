@@ -311,7 +311,12 @@ export default function RoomClient({ id }: { id: string }) {
           <TestPanel
             inject={fx.inject}
             roomId={id}
-            emptySeats={room.status === "lobby" ? room.seats.flatMap((s, i) => (s ? [] : [i])) : []}
+            emptySeats={
+              // Solo cuando ya estás sentado (así eres el anfitrión y tu puesto no se ocupa).
+              room.status === "lobby" && room.you !== null ? room.seats.flatMap((s, i) => (s ? [] : [i])) : []
+            }
+            seated={room.you !== null}
+            playing={!!game}
           />
 
           <ul className="seats">

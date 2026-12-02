@@ -12,7 +12,19 @@ import type { FxInject } from "./fx/useGameFx";
 
 const AT = { r: 7, c: 6 };
 
-export default function TestPanel({ inject, roomId, emptySeats }: { inject: FxInject; roomId: string; emptySeats: number[] }) {
+export default function TestPanel({
+  inject,
+  roomId,
+  emptySeats,
+  seated,
+  playing,
+}: {
+  inject: FxInject;
+  roomId: string;
+  emptySeats: number[];
+  seated: boolean;
+  playing: boolean;
+}) {
   const [show, setShow] = useState(false);
   const [open, setOpen] = useState(true);
   const [p, setP] = useState<Player>(0);
@@ -28,8 +40,15 @@ export default function TestPanel({ inject, roomId, emptySeats }: { inject: FxIn
     for (const seat of emptySeats) {
       await fetch(`/api/rooms/${roomId}`, {
         method: "POST",
-        headers: { "x-player-token": `prueba-${seat}-${crypto.randomUUID()}`, "Content-Type": "application/json" },
-        body: JSON.stringify({ action: "join", name: `Prueba ${PLAYER_NAMES[seat as Player]}`, seat }),
+        headers: {
+          "x-player-token": `prueba-${seat}-${crypto.randomUUID()}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          action: "join",
+          name: `Prueba ${PLAYER_NAMES[seat as Player]}`,
+          seat,
+        }),
       });
     }
   }
@@ -42,7 +61,16 @@ export default function TestPanel({ inject, roomId, emptySeats }: { inject: FxIn
     inject((key) => ({
       shake: key,
       burst: { key, at: AT, color: PLAYER_COLORS[other] },
-      cinematic: { key, kind: "capture", attacker, victim, by: p, victimOwner: other, at: AT, color },
+      cinematic: {
+        key,
+        kind: "capture",
+        attacker,
+        victim,
+        by: p,
+        victimOwner: other,
+        at: AT,
+        color,
+      },
     }));
   const promote = (to: PieceType) => {
     sfx.promote();
@@ -54,38 +82,61 @@ export default function TestPanel({ inject, roomId, emptySeats }: { inject: FxIn
   };
 
   const actions: [string, () => void][] = [
-    ["Inicio", () => {
-      sfx.start();
-      setTimeout(() => speak("start"), 300);
-      inject((key) => ({ intro: key, banner: { key, text: "¡A jugar!", color: "#ffffff", kind: "start" }, cinematic: { key, kind: "start", color: "#ffffff" } }));
-    }],
+    [
+      "Inicio",
+      () => {
+        sfx.start();
+        setTimeout(() => speak("start"), 300);
+        inject((key) => ({
+          intro: key,
+          banner: { key, text: "¡A jugar!", color: "#ffffff", kind: "start" },
+          cinematic: { key, kind: "start", color: "#ffffff" },
+        }));
+      },
+    ],
     ["Mover", () => sfx.move()],
     ["Tu turno", () => sfx.yourTurn()],
     ["Captura peón", () => (sfx.capture(), capture("P"))],
     ["Captura torre", () => (sfx.capture(), capture("R", "B"))],
     ["Captura dama", () => (sfx.capture(), capture("Q", "R"))],
-    ["Jaque", () => {
-      setTimeout(sfx.check, 100);
-      setTimeout(() => speak("check"), 200);
-      inject((key) => ({ banner: { key, text: `¡Jaque a ${name}!`, color, kind: "check" }, cinematic: { key, kind: "check", target: p, color } }));
-    }],
+    [
+      "Jaque",
+      () => {
+        setTimeout(sfx.check, 100);
+        setTimeout(() => speak("check"), 200);
+        inject((key) => ({
+          banner: { key, text: `¡Jaque a ${name}!`, color, kind: "check" },
+          cinematic: { key, kind: "check", target: p, color },
+        }));
+      },
+    ],
     ["Corona → Dama", () => promote("Q")],
     ["Corona → Torre", () => promote("R")],
     ["Corona → Caballo", () => promote("N")],
-    ["Eliminado", () => {
-      setTimeout(sfx.eliminated, 100);
-      setTimeout(() => speak("eliminated"), 300);
-      inject((key) => ({ shake: key, banner: { key, text: `${name} eliminado`, color, kind: "out" }, cinematic: { key, kind: "eliminated", player: p, color } }));
-    }],
-    ["Victoria", () => {
-      setTimeout(sfx.win, 300);
-      setTimeout(() => speak("win"), 1500);
-      inject((key) => ({
-        confetti: { key, color },
-        banner: { key, text: `¡Gana ${name}!`, color, kind: "win" },
-        cinematic: { key, kind: "win", player: p, color },
-      }));
-    }],
+    [
+      "Eliminado",
+      () => {
+        setTimeout(sfx.eliminated, 100);
+        setTimeout(() => speak("eliminated"), 300);
+        inject((key) => ({
+          shake: key,
+          banner: { key, text: `${name} eliminado`, color, kind: "out" },
+          cinematic: { key, kind: "eliminated", player: p, color },
+        }));
+      },
+    ],
+    [
+      "Victoria",
+      () => {
+        setTimeout(sfx.win, 300);
+        setTimeout(() => speak("win"), 1500);
+        inject((key) => ({
+          confetti: { key, color },
+          banner: { key, text: `¡Gana ${name}!`, color, kind: "win" },
+          cinematic: { key, kind: "win", player: p, color },
+        }));
+      },
+    ],
   ];
 
   return (
@@ -95,34 +146,47 @@ export default function TestPanel({ inject, roomId, emptySeats }: { inject: FxIn
       </button>
       {open && (
         <>
-          {emptySeats.length > 0 && (
-            <button onClick={fillSeats}>Rellenar sala con jugadores de prueba</button>
+          {!playing && emptySeats.length > 0 && (
+            <button onClick={fillSeats}>
+              Rellenar sala con jugadores de prueba
+            </button>
           )}
-          <div className="testColors">
-            {([0, 1, 2, 3] as Player[]).map((i) => (
-              <button
-                key={i}
-                title={PLAYER_NAMES[i]}
-                className={i === p ? "on" : ""}
-                style={{ background: PLAYER_COLORS[i] }}
-                onClick={() => setP(i)}
-              />
-            ))}
-          </div>
-          <div className="testActions">
-            {actions.map(([label, run]) => (
-              <button
-                key={label}
-                onClick={() => {
-                  unlockAudio();
-                  run();
-                }}
-              >
-                {label}
-              </button>
-            ))}
-          </div>
-          <p className="testNote">Solo en tu pantalla. No cambia la partida.</p>
+          {!playing && !seated && (
+            <p className="testNote">
+              Siéntate primero; después podrás rellenar la sala.
+            </p>
+          )}
+          {playing && (
+            <>
+              <div className="testColors">
+                {([0, 1, 2, 3] as Player[]).map((i) => (
+                  <button
+                    key={i}
+                    title={PLAYER_NAMES[i]}
+                    className={i === p ? "on" : ""}
+                    style={{ background: PLAYER_COLORS[i] }}
+                    onClick={() => setP(i)}
+                  />
+                ))}
+              </div>
+              <div className="testActions">
+                {actions.map(([label, run]) => (
+                  <button
+                    key={label}
+                    onClick={() => {
+                      unlockAudio();
+                      run();
+                    }}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+              <p className="testNote">
+                Solo en tu pantalla. No cambia la partida.
+              </p>
+            </>
+          )}
         </>
       )}
     </div>
