@@ -14,9 +14,13 @@ export interface Sq {
   r: number;
   c: number;
 }
+export type PromoType = "Q" | "R" | "B" | "N";
+export const PROMO_TYPES: PromoType[] = ["Q", "R", "B", "N"];
 export interface Move {
   from: Sq;
   to: Sq;
+  // Pieza a la que corona el peón al llegar al centro (por defecto, dama).
+  promo?: PromoType;
 }
 
 export const PLAYER_NAMES = ["Rojo", "Azul", "Amarillo", "Verde"] as const;
@@ -69,6 +73,11 @@ function isPawnStart(p: Player, sq: Sq): boolean {
 }
 
 // Los peones coronan al llegar a la fila central (8ª fila desde su lado).
+export function isPromotion(board: Board, m: Move): boolean {
+  const piece = board[m.from.r][m.from.c];
+  return !!piece && piece.t === "P" && isPromotionSquare(piece.o, m.to);
+}
+
 export function isPromotionSquare(p: Player, sq: Sq): boolean {
   return [sq.r <= 6, sq.c >= 7, sq.r >= 7, sq.c <= 6][p];
 }
@@ -186,7 +195,7 @@ export function applyMove(board: Board, m: Move): { board: Board; captured: Piec
   const piece = next[m.from.r][m.from.c]!;
   const captured = next[m.to.r][m.to.c];
   next[m.from.r][m.from.c] = null;
-  next[m.to.r][m.to.c] = piece.t === "P" && isPromotionSquare(piece.o, m.to) ? { t: "Q", o: piece.o } : piece;
+  next[m.to.r][m.to.c] = piece.t === "P" && isPromotionSquare(piece.o, m.to) ? { t: m.promo ?? "Q", o: piece.o } : piece;
   return { board: next, captured };
 }
 
@@ -270,11 +279,14 @@ export function makeMove(state: GameState, player: Player, m: Move): MoveResult 
   if (!piece || piece.o !== player) return { ok: false, error: "Esa pieza no es tuya." };
   const legal = legalMovesFrom(state.board, m.from, state.alive);
   if (!legal.some((s) => s.r === m.to.r && s.c === m.to.c)) return { ok: false, error: "Movimiento ilegal." };
+  if (m.promo !== undefined && !PROMO_TYPES.includes(m.promo)) return { ok: false, error: "Pieza de coronación no válida." };
 
   const g: GameState = { ...state, alive: state.alive.slice(), log: state.log.slice() };
   const { board, captured } = applyMove(state.board, m);
   g.board = board;
-  g.lastMove = m;
+  g.lastMove = { from: m.from, to: m.to };
+  const moved = board[m.to.r][m.to.c]!;
+  if (piece.t === "P" && moved.t !== "P") g.log.push(`${PLAYER_NAMES[player]} corona un peón.`);
   if (captured && captured.t === "K") eliminate(g, captured.o, `${PLAYER_NAMES[player]} le captura el rey`);
   advanceTurn(g, player);
   g.log = g.log.slice(-30);

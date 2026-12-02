@@ -109,3 +109,14 @@ test("los peones coronan a dama en la fila central", () => {
   assert.ok(res.ok);
   assert.equal(res.state.board[6][4]?.t, "Q");
 });
+
+test("se puede elegir la pieza al coronar", () => {
+  const b: Board = Array.from({ length: SIZE }, () => Array(SIZE).fill(null));
+  b[13][7] = { t: "K", o: 0 };
+  b[0][6] = { t: "K", o: 2 };
+  b[7][4] = { t: "P", o: 0 };
+  const g: GameState = { board: b, turn: 0, alive: [true, false, true, false], winner: null, lastMove: null, log: [] };
+  const res = makeMove(g, 0, { from: { r: 7, c: 4 }, to: { r: 6, c: 4 }, promo: "N" });
+  assert.ok(res.ok);
+  assert.equal(res.state.board[6][4]?.t, "N");
+});

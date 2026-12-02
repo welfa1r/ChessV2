@@ -270,6 +270,34 @@ button.primary {
   margin: 0;
 }
 
+.promo {
+  background: #2c3240;
+  border: 1px solid var(--accent);
+  border-radius: 10px;
+  padding: 10px;
+  margin-bottom: 12px;
+}
+
+.promo p {
+  margin: 0 0 8px;
+}
+
+.promoChoices {
+  display: flex;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+.promoChoices button {
+  flex: 1;
+  background: var(--light);
+  padding: 6px 0;
+}
+
+.promoChoices .piece {
+  font-size: 32px;
+}
+
 @media (max-width: 800px) {
   .layout {
     flex-direction: column;

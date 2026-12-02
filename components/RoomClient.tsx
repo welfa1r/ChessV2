@@ -5,11 +5,14 @@ import {
   Move,
   PLAYER_COLORS,
   PLAYER_NAMES,
+  PROMO_TYPES,
   Player,
+  PromoType,
   SIZE,
   Sq,
   findKing,
   inCheck,
+  isPromotion,
   legalMovesFrom,
   onBoard,
   rotateCW,
@@ -39,6 +42,7 @@ export default function RoomClient({ id }: { id: string }) {
   const [name, setName] = useState("");
   const [selected, setSelected] = useState<Sq | null>(null);
   const [copied, setCopied] = useState(false);
+  const [pendingPromo, setPendingPromo] = useState<Move | null>(null);
 
   useEffect(() => {
     setToken(getToken());
@@ -101,7 +105,8 @@ export default function RoomClient({ id }: { id: string }) {
     if (selected && targets.some((t) => t.r === sq.r && t.c === sq.c)) {
       const move: Move = { from: selected, to: sq };
       setSelected(null);
-      act({ action: "move", move });
+      if (isPromotion(game.board, move)) setPendingPromo(move);
+      else act({ action: "move", move });
       return;
     }
     if (piece && piece.o === you) setSelected(sq);
@@ -257,6 +262,29 @@ export default function RoomClient({ id }: { id: string }) {
               <button className="primary" onClick={() => act({ action: "rematch" })}>
                 Volver a la sala
               </button>
+            </div>
+          )}
+
+          {pendingPromo && you !== null && (
+            <div className="promo">
+              <p>¡Tu peón ha llegado al centro! Elige en qué corona:</p>
+              <div className="promoChoices">
+                {PROMO_TYPES.map((t: PromoType) => (
+                  <button
+                    key={t}
+                    title={{ Q: "Dama", R: "Torre", B: "Alfil", N: "Caballo" }[t]}
+                    onClick={() => {
+                      act({ action: "move", move: { ...pendingPromo, promo: t } });
+                      setPendingPromo(null);
+                    }}
+                  >
+                    <span className="piece" style={{ color: PLAYER_COLORS[you] }}>
+                      {GLYPH[t]}
+                    </span>
+                  </button>
+                ))}
+              </div>
+              <button onClick={() => setPendingPromo(null)}>Cancelar</button>
             </div>
           )}
 

@@ -37,7 +37,7 @@ export default function Home() {
         <h2>Reglas rápidas</h2>
         <ul>
           <li>Tablero en cruz de 14×14. Juegan Rojo, Azul, Amarillo y Verde, en ese orden.</li>
-          <li>Las piezas se mueven como en el ajedrez normal. Los peones coronan a dama al llegar a la fila central.</li>
+          <li>Las piezas se mueven como en el ajedrez normal. Al llegar al centro del tablero, los peones coronan: eliges dama, torre, alfil o caballo.</li>
           <li>Si te dan jaque mate o te quedas sin jugadas, quedas eliminado y tus piezas desaparecen.</li>
           <li>Si te capturan el rey (por un jaque que no pudiste parar a tiempo), también quedas eliminado.</li>
           <li>Gana el último jugador que quede en pie.</li>
