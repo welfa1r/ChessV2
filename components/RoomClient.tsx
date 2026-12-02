@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Move,
   PLAYER_COLORS,
@@ -18,6 +18,9 @@ import {
   rotateCW,
 } from "@/lib/chess4";
 import type { PublicRoom } from "@/lib/rooms";
+import { Banner, Burst, Confetti } from "./fx/Effects";
+import { isMuted, setMuted, sfx, unlockAudio } from "./fx/sfx";
+import { useGameFx } from "./fx/useGameFx";
 
 const GLYPH: Record<string, string> = { K: "♚", Q: "♛", R: "♜", B: "♝", N: "♞", P: "♟" };
 const POLL_MS = 1000;
@@ -43,6 +46,36 @@ export default function RoomClient({ id }: { id: string }) {
   const [selected, setSelected] = useState<Sq | null>(null);
   const [copied, setCopied] = useState(false);
   const [pendingPromo, setPendingPromo] = useState<Move | null>(null);
+  const [muted, setMutedState] = useState(false);
+  const fx = useGameFx(room);
+
+  const boardRef = useRef<HTMLDivElement>(null);
+  const [introOn, setIntroOn] = useState(false);
+
+  useEffect(() => setMutedState(isMuted()), []);
+
+  // Sacudida del tablero al capturar o eliminar.
+  useEffect(() => {
+    if (!fx.shake) return;
+    boardRef.current?.animate(
+      [
+        { transform: "translate(0,0)" },
+        { transform: "translate(-6px,3px) rotate(-0.4deg)" },
+        { transform: "translate(5px,-4px) rotate(0.4deg)" },
+        { transform: "translate(-3px,2px)" },
+        { transform: "translate(0,0)" },
+      ],
+      { duration: 320, easing: "ease-out" },
+    );
+  }, [fx.shake]);
+
+  // Las piezas caen sobre el tablero al empezar la partida.
+  useEffect(() => {
+    if (!fx.intro) return;
+    setIntroOn(true);
+    const t = setTimeout(() => setIntroOn(false), 1800);
+    return () => clearTimeout(t);
+  }, [fx.intro]);
 
   useEffect(() => {
     setToken(getToken());
@@ -109,8 +142,10 @@ export default function RoomClient({ id }: { id: string }) {
       else act({ action: "move", move });
       return;
     }
-    if (piece && piece.o === you) setSelected(sq);
-    else setSelected(null);
+    if (piece && piece.o === you) {
+      sfx.click();
+      setSelected(sq);
+    } else setSelected(null);
   }
 
   if (error && !room) {
@@ -128,10 +163,21 @@ export default function RoomClient({ id }: { id: string }) {
   const seatedCount = room.seats.filter(Boolean).length;
 
   return (
-    <main className="room">
+    <main className="room" onPointerDown={unlockAudio}>
+      {fx.confetti && <Confetti key={fx.confetti.key} color={fx.confetti.color} />}
       <header className="bar">
         <a href="/" className="logo">Chess 2</a>
         <span className="code">Sala {room.id}</span>
+        <button
+          className="mute"
+          title={muted ? "Activar sonido" : "Silenciar"}
+          onClick={() => {
+            setMuted(!muted);
+            setMutedState(!muted);
+          }}
+        >
+          {muted ? "🔇" : "🔊"}
+        </button>
         <button
           onClick={() => {
             navigator.clipboard?.writeText(link);
@@ -146,7 +192,17 @@ export default function RoomClient({ id }: { id: string }) {
       <div className="layout">
         <section className="boardWrap">
           {game ? (
-            <div className="board" style={{ gridTemplateColumns: `repeat(${SIZE}, 1fr)` }}>
+            <div
+              ref={boardRef}
+              className={["board", introOn && "intro", myTurn && "myTurn"].filter(Boolean).join(" ")}
+              style={
+                {
+                  gridTemplateColumns: `repeat(${SIZE}, 1fr)`,
+                  "--turn": game.winner === null ? PLAYER_COLORS[game.turn] : PLAYER_COLORS[game.winner],
+                } as React.CSSProperties
+              }
+            >
+              <Banner banner={fx.banner} />
               {Array.from({ length: SIZE * SIZE }, (_, i) => {
                 const display = { r: Math.floor(i / SIZE), c: i % SIZE };
                 const sq = rotateCW(display, view);
@@ -161,13 +217,31 @@ export default function RoomClient({ id }: { id: string }) {
                 const cls = ["sq", dark ? "dark" : "light", isSel && "sel", isLast && "last", isCheck && "check"]
                   .filter(Boolean)
                   .join(" ");
+                const slide = fx.slide && fx.slide.to.r === sq.r && fx.slide.to.c === sq.c ? fx.slide : null;
+                let slideStyle = {};
+                if (slide) {
+                  const a = rotateCW(slide.from, 4 - view);
+                  slideStyle = { "--dx": a.c - display.c, "--dy": a.r - display.r };
+                }
+                const burst = fx.burst && fx.burst.at.r === sq.r && fx.burst.at.c === sq.c ? fx.burst : null;
+                const ghost = fx.ghosts?.pieces.find((g) => g.sq.r === sq.r && g.sq.c === sq.c && !piece);
                 return (
                   <button key={i} className={cls} onClick={() => clickSquare(sq)} aria-label={`${sq.r},${sq.c}`}>
                     {piece && (
-                      <span className="piece" style={{ color: PLAYER_COLORS[piece.o] }}>
+                      <span
+                        key={slide ? `s${slide.key}` : "p"}
+                        className={["piece", slide && "slide", piece.o === you && myTurn && "mine"].filter(Boolean).join(" ")}
+                        style={{ color: PLAYER_COLORS[piece.o], "--i": i % 37, ...slideStyle } as React.CSSProperties}
+                      >
                         {GLYPH[piece.t]}
                       </span>
                     )}
+                    {ghost && (
+                      <span key={`g${fx.ghosts!.key}`} className="piece ghost" style={{ color: PLAYER_COLORS[ghost.piece.o] }}>
+                        {GLYPH[ghost.piece.t]}
+                      </span>
+                    )}
+                    {burst && <Burst key={burst.key} color={burst.color} />}
                     {isTarget && <span className={piece ? "ring" : "dot"} />}
                   </button>
                 );
@@ -206,7 +280,11 @@ export default function RoomClient({ id }: { id: string }) {
               const out = game && !game.alive[i];
               const active = game && game.turn === i && game.winner === null;
               return (
-                <li key={i} className={[out && "out", active && "active"].filter(Boolean).join(" ")}>
+                <li
+                  key={i}
+                  className={[out && "out", active && "active"].filter(Boolean).join(" ")}
+                  style={{ "--c": PLAYER_COLORS[i] } as React.CSSProperties}
+                >
                   <span className="swatch" style={{ background: PLAYER_COLORS[i] }} />
                   <span className="seatName">
                     {s ? s.name : <em>Libre</em>}
