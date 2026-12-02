@@ -1,0 +1,142 @@
+/* Piezas comunes de las cinemáticas encadenadas (Ascensión, Caída).
+   Las tiras de public/fx/*-sheet.webp son blancas con transparencia: se usan como máscara
+   sobre un fondo de color, así cada jugador tiñe el efecto con su color. */
+
+.vfx {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+  --s: 1; /* escala de tiempo: 1 normal, menos de 1 = versión corta */
+}
+
+.vfxVeil {
+  position: absolute;
+  inset: 0;
+  background: radial-gradient(circle at 50% 50%, color-mix(in srgb, var(--c) 30%, transparent) 0%, rgba(5, 5, 10, 0.9) 62%),
+    rgba(5, 5, 10, 0.5);
+  animation: vfxVeil calc(var(--s) * var(--total)) ease both;
+}
+
+.vfxStage {
+  position: relative;
+  width: min(46vmin, 360px);
+  aspect-ratio: 1;
+  display: grid;
+  place-items: center;
+}
+
+.vfxPiece {
+  position: absolute;
+  width: 78%;
+  height: 78%;
+  object-fit: contain;
+  filter: drop-shadow(0 10px 14px rgba(0, 0, 0, 0.6));
+}
+
+/* Capa de tira de fotogramas teñida. --frames y --sheet se ponen en cada uso. */
+.vfxSheet {
+  position: absolute;
+  background: var(--tint, #fff);
+  -webkit-mask: var(--sheet) 0 0 / calc(var(--frames) * 100%) 100% no-repeat;
+  mask: var(--sheet) 0 0 / calc(var(--frames) * 100%) 100% no-repeat;
+  visibility: hidden;
+}
+
+.vfxRays {
+  --sheet: url("/fx/rays-sheet.webp");
+  --frames: 16;
+  inset: -95%;
+}
+
+.vfxShards {
+  --sheet: url("/fx/shards-sheet.webp");
+  --frames: 16;
+  inset: -60%;
+}
+
+.vfxCracks {
+  --sheet: url("/fx/cracks-sheet.webp");
+  --frames: 10;
+  inset: 6%;
+}
+
+.vfxFlash {
+  position: absolute;
+  inset: -60%;
+  border-radius: 50%;
+  background: radial-gradient(circle, #fff 0%, color-mix(in srgb, var(--fc, var(--c)) 65%, #fff) 22%, transparent 62%);
+  mix-blend-mode: screen;
+  opacity: 0;
+}
+
+.vfxText {
+  position: absolute;
+  top: calc(50% + min(28vmin, 220px));
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  padding: 0 12px;
+  text-align: center;
+  font-family: var(--font-epic, serif);
+  text-shadow: 0 0 18px var(--c), 0 2px 4px #000;
+  opacity: 0;
+}
+
+.vfxText strong {
+  font-size: clamp(28px, 7vmin, 64px);
+  letter-spacing: 0.08em;
+  color: #fff;
+}
+
+.vfxText span {
+  font-size: clamp(13px, 2.4vmin, 20px);
+  color: color-mix(in srgb, var(--c) 45%, #fff);
+  text-transform: uppercase;
+  letter-spacing: 0.25em;
+}
+
+@keyframes vfxVeil {
+  0% { opacity: 0; }
+  8%, 88% { opacity: 1; }
+  100% { opacity: 0; }
+}
+
+/* Recorre la tira de izquierda a derecha (o al revés con animation-direction: reverse). */
+@keyframes vfxPlay {
+  0% { visibility: visible; -webkit-mask-position: 0% 0; mask-position: 0% 0; }
+  100% { visibility: visible; -webkit-mask-position: 100% 0; mask-position: 100% 0; }
+}
+
+@keyframes vfxFlash {
+  0% { opacity: 0; transform: scale(0.3); }
+  22% { opacity: 1; }
+  100% { opacity: 0; transform: scale(1.25); }
+}
+
+@keyframes vfxShake {
+  0%, 100% { translate: 0 0; }
+  15% { translate: -9px 5px; }
+  30% { translate: 8px -6px; }
+  45% { translate: -6px -4px; }
+  60% { translate: 5px 6px; }
+  75% { translate: -3px 2px; }
+}
+
+@keyframes vfxText {
+  0% { opacity: 0; transform: translateY(14px) scale(0.85); letter-spacing: 0.4em; }
+  18%, 82% { opacity: 1; transform: none; }
+  100% { opacity: 0; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .vfx * {
+    animation-duration: 0.01s !important;
+    animation-delay: 0s !important;
+  }
+  .vfxSheet {
+    display: none;
+  }
+}
