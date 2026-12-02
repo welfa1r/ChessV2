@@ -14,6 +14,8 @@ import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import { RoomEnvironment } from "three/examples/jsm/environments/RoomEnvironment.js";
 import { PLAYER_COLORS, SIZE, onBoard, type Board, type Player, type Sq } from "@/lib/chess4";
 import type { BurstFx } from "../fx/useGameFx";
+import type { CinematicEvent } from "../fx/cinematics/types";
+import { Fx3D } from "./fx3d";
 import type { ViewMode } from "../useBoardCamera";
 
 export interface Board3DProps {
@@ -30,6 +32,7 @@ export interface Board3DProps {
   intro: number;
   shake: number;
   burst: BurstFx | null;
+  event: (CinematicEvent & { key: number; color: string }) | null;
   onSquare: (sq: Sq) => void;
   onError: () => void;
 }
@@ -90,6 +93,7 @@ export default function Board3D(props: Board3DProps) {
     intro: () => void;
     shake: () => void;
     burst: (b: BurstFx) => void;
+    event: (e: NonNullable<Board3DProps["event"]>) => void;
   } | null>(null);
   const prevProps = useRef<Board3DProps | null>(null);
 
@@ -116,6 +120,7 @@ export default function Board3D(props: Board3DProps) {
     scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
     scene.environmentIntensity = 0.4;
 
+    const fx = new Fx3D(scene);
     const camera = new THREE.PerspectiveCamera(38, 1, 0.1, 200);
     const controls = new OrbitControls(camera, renderer.domElement);
     controls.enableDamping = true;
@@ -297,21 +302,6 @@ export default function Board3D(props: Board3DProps) {
     };
     const easeInOut = (k: number) => (k < 0.5 ? 4 * k * k * k : 1 - Math.pow(-2 * k + 2, 3) / 2);
     const easeOutBack = (k: number) => 1 + 2.2 * Math.pow(k - 1, 3) + 1.2 * Math.pow(k - 1, 2);
-
-    const sparks: { pts: THREE.Points; vel: Float32Array; life: number }[] = [];
-    function spawnBurst(at: Sq, hex: string, n = 70) {
-      const g = new THREE.BufferGeometry();
-      const pos = new Float32Array(n * 3), vel = new Float32Array(n * 3);
-      for (let i = 0; i < n; i++) {
-        pos.set([wx(at.c), 0.6, wz(at.r)], i * 3);
-        const a = Math.random() * Math.PI * 2, up = 2 + Math.random() * 5, sp = 1.5 + Math.random() * 4;
-        vel.set([Math.cos(a) * sp, up, Math.sin(a) * sp], i * 3);
-      }
-      g.setAttribute("position", new THREE.BufferAttribute(pos, 3));
-      const pts = new THREE.Points(g, new THREE.PointsMaterial({ color: new THREE.Color(hex).lerp(new THREE.Color(0xffffff), 0.25), size: 0.16, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, toneMapped: false }));
-      scene.add(pts);
-      sparks.push({ pts, vel, life: 1 });
-    }
 
     function removeWithFx(obj: PieceObj, kind: "captured" | "vanish") {
       const r = obj.root;
@@ -518,7 +508,6 @@ export default function Board3D(props: Board3DProps) {
 
     // ---------- Bucle de render (60 fps o lo que dé la pantalla) ----------
     const timer = new THREE.Timer();
-    let shakeT = 0;
     const turnCol = new THREE.Color();
     renderer.setAnimationLoop(() => {
       timer.update();
@@ -535,25 +524,6 @@ export default function Board3D(props: Board3DProps) {
         else live.push(tw);
       }
       tweens = live;
-      // chispas
-      for (let i = sparks.length - 1; i >= 0; i--) {
-        const s = sparks[i];
-        s.life -= dt * 1.1;
-        const pos = s.pts.geometry.attributes.position as THREE.BufferAttribute;
-        for (let j = 0; j < pos.count; j++) {
-          s.vel[j * 3 + 1] -= 9 * dt;
-          pos.array[j * 3] += s.vel[j * 3] * dt;
-          pos.array[j * 3 + 1] = Math.max(SQ_TOP, pos.array[j * 3 + 1] + s.vel[j * 3 + 1] * dt);
-          pos.array[j * 3 + 2] += s.vel[j * 3 + 2] * dt;
-        }
-        pos.needsUpdate = true;
-        (s.pts.material as THREE.PointsMaterial).opacity = Math.max(0, s.life);
-        if (s.life <= 0) {
-          scene.remove(s.pts);
-          s.pts.geometry.dispose();
-          sparks.splice(i, 1);
-        }
-      }
       // polvo flotante
       const mp = moteGeo.attributes.position as THREE.BufferAttribute;
       for (let i = 0; i < MOTES; i++) {
@@ -571,17 +541,24 @@ export default function Board3D(props: Board3DProps) {
       paintCells(time);
       placeMarkers(time);
       if (mode === "free" && !camTween) controls.update();
-      // sacudida
-      let saved: THREE.Vector3 | null = null;
-      if (shakeT > 0) {
-        shakeT -= dt;
-        const a = Math.max(0, shakeT) * 0.7;
-        saved = camera.position.clone();
-        camera.position.x += (Math.random() - 0.5) * a;
-        camera.position.y += (Math.random() - 0.5) * a;
+      // efectos 3D y temblor de cámara
+      fx.update(dt);
+      renderer.toneMappingExposure = 1.05 + fx.exposureKick;
+      const sh = fx.shakeOffset(time);
+      let savedPos: THREE.Vector3 | null = null, savedQ: THREE.Quaternion | null = null;
+      if (sh) {
+        savedPos = camera.position.clone();
+        savedQ = camera.quaternion.clone();
+        const right = new THREE.Vector3(1, 0, 0).applyQuaternion(camera.quaternion);
+        const up = new THREE.Vector3(0, 1, 0).applyQuaternion(camera.quaternion);
+        camera.position.addScaledVector(right, sh.x).addScaledVector(up, sh.y);
+        camera.rotateZ(sh.roll);
       }
       renderer.render(scene, camera);
-      if (saved) camera.position.copy(saved);
+      if (savedPos && savedQ) {
+        camera.position.copy(savedPos);
+        camera.quaternion.copy(savedQ);
+      }
     });
 
     // ---------- Tamaño ----------
@@ -637,8 +614,54 @@ export default function Board3D(props: Board3DProps) {
           });
         }
       },
-      shake: () => (shakeT = 0.35),
-      burst: (b) => spawnBurst(b.at, b.color),
+      shake: () => fx.addTrauma(0.3),
+      burst: (b) => fx.sparks(new THREE.Vector3(wx(b.at.c), 0, wz(b.at.r)), new THREE.Color(b.color), 60, 0.8),
+      event: (e) => {
+        const col = new THREE.Color(e.color);
+        const pos = (q: Sq) => new THREE.Vector3(wx(q.c), 0, wz(q.r));
+        const kingOf = (pl: Player): Sq | null => {
+          const b = propsRef.current.board;
+          for (let r = 0; r < SIZE; r++) for (let c = 0; c < SIZE; c++) if (b[r][c]?.o === pl && b[r][c]?.t === "K") return { r, c };
+          return null;
+        };
+        switch (e.kind) {
+          case "capture": // el rayo cae cuando aterriza la pieza que captura
+            fx.later(0.28, () => fx.strike(pos(e.at), col, e.victim === "Q"));
+            if (e.victim === "R") fx.later(0.45, () => fx.strike(pos(e.at), col));
+            break;
+          case "promotion":
+            fx.later(0.35, () => fx.strike(pos(e.at), col, e.to === "Q"));
+            break;
+          case "check": {
+            const k = kingOf(e.target);
+            if (k) {
+              fx.crackle(pos(k), col, 1.3);
+              fx.bolt(pos(k).setY(12), pos(k).setY(0.2), col, 0.3, 0.8, 2);
+              fx.flash(pos(k), col, 70, 0.3);
+              fx.addTrauma(0.3);
+            }
+            break;
+          }
+          case "eliminated":
+            for (let i = 0; i < 4; i++)
+              fx.later(i * 0.18, () => {
+                const a = HOME_ANGLE[e.player];
+                const p = new THREE.Vector3(Math.sin(a) * 5.8 + (Math.random() - 0.5) * 6 * Math.cos(a), 0, Math.cos(a) * 5.8 + (Math.random() - 0.5) * 6 * Math.sin(a));
+                fx.strike(p, col);
+              });
+            break;
+          case "win": {
+            const k = kingOf(e.player);
+            fx.storm(col, k ? pos(k) : new THREE.Vector3());
+            break;
+          }
+          case "start":
+            fx.flash(new THREE.Vector3(), new THREE.Color(0xbfe0ff), 160, 0.6);
+            fx.shockwave(new THREE.Vector3(), new THREE.Color(0xbfe0ff), 10, 1);
+            fx.later(0.75, () => fx.addTrauma(0.35));
+            break;
+        }
+      },
     };
 
     // Solo en desarrollo: para las pruebas automáticas (pasar de casilla a píxel en pantalla).
@@ -705,6 +728,10 @@ export default function Board3D(props: Board3DProps) {
   useEffect(() => {
     if (props.burst) api.current?.burst(props.burst);
   }, [props.burst]);
+
+  useEffect(() => {
+    if (props.event) api.current?.event(props.event);
+  }, [props.event]);
 
   return <div ref={hostRef} className="board3d" />;
 }

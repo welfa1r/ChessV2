@@ -6,12 +6,24 @@ import type { CinematicEvent } from "./types";
 
 // Capa a pantalla completa que reproduce la cinemática que toque.
 // Mientras no haya ninguna registrada (ver registry.ts) no pinta nada.
-export function CinematicLayer({ event, color }: { event: (CinematicEvent & { key: number }) | null; color: string }) {
+// delay: en el tablero 3D primero se ve el golpe de rayo sobre la casilla y luego la cinemática.
+export function CinematicLayer({
+  event,
+  color,
+  delay = 0,
+}: {
+  event: (CinematicEvent & { key: number }) | null;
+  color: string;
+  delay?: number;
+}) {
   const [active, setActive] = useState<(CinematicEvent & { key: number }) | null>(null);
 
   useEffect(() => {
-    if (event && findCinematic(event)) setActive(event);
-  }, [event]);
+    if (!event || !findCinematic(event)) return;
+    if (!delay) return setActive(event);
+    const t = setTimeout(() => setActive(event), delay);
+    return () => clearTimeout(t);
+  }, [event]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const cinematic = active ? findCinematic(active) : undefined;
 

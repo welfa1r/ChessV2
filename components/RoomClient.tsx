@@ -176,7 +176,7 @@ export default function RoomClient({ id }: { id: string }) {
   return (
     <main className="room" onPointerDown={unlockAudio}>
       {fx.confetti && <Confetti key={fx.confetti.key} color={fx.confetti.color} />}
-      <CinematicLayer event={fx.cinematic} color={fx.cinematic?.color ?? "#fff"} />
+      <CinematicLayer event={fx.cinematic} color={fx.cinematic?.color ?? "#fff"} delay={use3D && game ? 1300 : 0} />
       <header className="bar">
         <a href="/" className="logo">Chess 2</a>
         <span className="code">Sala {room.id}</span>
@@ -221,6 +221,7 @@ export default function RoomClient({ id }: { id: string }) {
                 intro={fx.intro}
                 shake={fx.shake}
                 burst={fx.burst}
+                event={fx.cinematic}
                 onSquare={clickSquare}
                 onError={() => setUse3D(false)}
               />
