@@ -325,6 +325,14 @@ button.primary {
 
 /* ---------- Animaciones y efectos ---------- */
 
+/* Capa de cinemáticas (pendiente, ver components/fx/cinematics) */
+.cinematic {
+  position: fixed;
+  inset: 0;
+  z-index: 40;
+  pointer-events: none;
+}
+
 .board {
   position: relative;
   border-radius: 6px;

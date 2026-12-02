@@ -8,6 +8,7 @@ import { useEffect, useRef, useState } from "react";
 import { PLAYER_COLORS, PLAYER_NAMES, Piece, Player, Sq, inCheck } from "@/lib/chess4";
 import type { PublicRoom } from "@/lib/rooms";
 import { sfx } from "./sfx";
+import type { CinematicEvent } from "./cinematics/types";
 
 export interface SlideFx {
   key: number;
@@ -38,9 +39,11 @@ export interface GameFx {
   shake: number;
   intro: number;
   confetti: { key: number; color: string } | null;
+  // Evento para las cinemáticas (pendiente, ver components/fx/cinematics).
+  cinematic: (CinematicEvent & { key: number; color: string }) | null;
 }
 
-const EMPTY: GameFx = { slide: null, burst: null, banner: null, ghosts: null, shake: 0, intro: 0, confetti: null };
+const EMPTY: GameFx = { slide: null, burst: null, banner: null, ghosts: null, shake: 0, intro: 0, confetti: null, cinematic: null };
 
 export function useGameFx(room: PublicRoom | null): GameFx {
   const prev = useRef<PublicRoom | null>(null);
@@ -64,6 +67,7 @@ export function useGameFx(room: PublicRoom | null): GameFx {
       sfx.start();
       next.intro = k;
       next.banner = { key: k, text: "¡A jugar!", color: "#ffffff", kind: "start" };
+      next.cinematic = { key: k, kind: "start", color: "#ffffff" };
       if (room.you === room.game.turn) setTimeout(() => sfx.yourTurn(), 900);
       setFx((f) => ({ ...f, ...next }));
       return;
@@ -92,6 +96,17 @@ export function useGameFx(room: PublicRoom | null): GameFx {
       if (victim) {
         sound = sfx.capture;
         next.burst = { key: k, at: lm.to, color: PLAYER_COLORS[victim.o] };
+        if (mover)
+          next.cinematic = {
+            key: k,
+            kind: "capture",
+            attacker: mover.t,
+            victim: victim.t,
+            by: mover.o,
+            victimOwner: victim.o,
+            at: lm.to,
+            color: PLAYER_COLORS[mover.o],
+          };
         next.shake = k;
       } else sound = sfx.move;
       if (mover?.t === "P" && after && after.t !== "P") {
@@ -101,6 +116,7 @@ export function useGameFx(room: PublicRoom | null): GameFx {
           setTimeout(sfx.promote, 120);
         };
         next.banner = { key: k, text: "¡Coronación!", color: PLAYER_COLORS[mover.o], kind: "promo" };
+        next.cinematic = { key: k, kind: "promotion", to: after.t, by: mover.o, at: lm.to, color: PLAYER_COLORS[mover.o] };
       }
     }
     sound();
@@ -112,6 +128,7 @@ export function useGameFx(room: PublicRoom | null): GameFx {
     if (checked.length) {
       setTimeout(sfx.check, 150);
       const who = checked[0];
+      next.cinematic ??= { key: k, kind: "check", target: who, color: PLAYER_COLORS[who] };
       next.banner = {
         key: k,
         text: room.you === who ? "¡Estás en jaque!" : `¡Jaque a ${name(who)}!`,
@@ -132,6 +149,7 @@ export function useGameFx(room: PublicRoom | null): GameFx {
       next.ghosts = { key: k, pieces };
       next.shake = k;
       setTimeout(sfx.eliminated, 250);
+      next.cinematic = { key: k, kind: "eliminated", player: out[0], color: PLAYER_COLORS[out[0]] };
       next.banner = {
         key: k,
         text: room.you === out[0] ? "Has sido eliminado" : `${name(out[0])} eliminado`,
@@ -144,6 +162,7 @@ export function useGameFx(room: PublicRoom | null): GameFx {
     if (g0.winner === null && g1.winner !== null) {
       setTimeout(sfx.win, 600);
       next.confetti = { key: k, color: PLAYER_COLORS[g1.winner] };
+      next.cinematic = { key: k, kind: "win", player: g1.winner, color: PLAYER_COLORS[g1.winner] };
       next.banner = {
         key: k,
         text: room.you === g1.winner ? "¡Has ganado!" : `¡Gana ${name(g1.winner)}!`,

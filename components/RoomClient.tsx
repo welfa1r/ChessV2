@@ -19,6 +19,7 @@ import {
 } from "@/lib/chess4";
 import type { PublicRoom } from "@/lib/rooms";
 import { Banner, Burst, Confetti } from "./fx/Effects";
+import { CinematicLayer } from "./fx/cinematics/CinematicLayer";
 import { isMuted, setMuted, sfx, unlockAudio } from "./fx/sfx";
 import { useGameFx } from "./fx/useGameFx";
 
@@ -165,6 +166,7 @@ export default function RoomClient({ id }: { id: string }) {
   return (
     <main className="room" onPointerDown={unlockAudio}>
       {fx.confetti && <Confetti key={fx.confetti.key} color={fx.confetti.color} />}
+      <CinematicLayer event={fx.cinematic} color={fx.cinematic?.color ?? "#fff"} />
       <header className="bar">
         <a href="/" className="logo">Chess 2</a>
         <span className="code">Sala {room.id}</span>
