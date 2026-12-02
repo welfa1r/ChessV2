@@ -260,7 +260,19 @@ export default function RoomClient({ id }: { id: string }) {
           ) : (
             <div className="lobbyNote">
               <p>Esperando jugadores ({seatedCount}/4).</p>
-              <p>Comparte el enlace de la sala. El anfitrión puede empezar con 2, 3 o 4 jugadores.</p>
+              {you === null && seatedCount === 4 ? (
+                <>
+                  {/* Sala llena sin ti (p. ej. rellenada con bots de prueba): nadie de aquí puede empezarla. */}
+                  <p>La sala está llena y no tienes puesto, así que no puedes empezar esta partida.</p>
+                  <p>
+                    <a className="primaryLink" href="/">
+                      Crear otra sala
+                    </a>
+                  </p>
+                </>
+              ) : (
+                <p>Comparte el enlace de la sala. El anfitrión puede empezar con 2, 3 o 4 jugadores.</p>
+              )}
             </div>
           )}
         </section>
