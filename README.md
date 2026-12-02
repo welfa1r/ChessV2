@@ -22,6 +22,16 @@ Hecho con **Next.js 16 + TypeScript**, listo para desplegar en **Vercel**.
 - Efectos de sonido sintetizados en `components/fx/sfx.ts` y voces del locutor en `components/fx/voice.ts`.
 - Las voces son MP3 generados con ElevenLabs (voz "Rogelio") y están en `public/voices/`: `welcome`, `start`, `check`, `promote`, `eliminated`, `win`. Para cambiar una, sustituye el archivo con el mismo nombre.
 
+## Piezas 3D y cinemáticas (Blender)
+
+- Las piezas del tablero son renders de Blender en `public/pieces/<color>-<tipo>.webp`. Scripts para volver a generarlas en `scripts/blender/`.
+- Al coronar o ganar sale una cinemática de "invocación" (`components/fx/cinematics/Summon.tsx`): la pieza cae girando, rebota y estalla un anillo de energía. El anillo es una tira de 18 fotogramas renderizada con Blender (`scripts/blender/render_ring.py` → `public/fx/ring-sheet.webp`).
+- Para volver a renderizar el anillo: `blender -b -P scripts/blender/render_ring.py -- salida 18 384` y unir los fotogramas en una tira horizontal.
+
+## Créditos
+
+- Modelo 3D de las piezas: ["Chess"](https://sketchfab.com/3d-models/chess-3753d6fa947347dd930fa33c038b79b8) de [AlexEsfell](https://sketchfab.com/alexesfell), licencia [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Renderizado en 4 colores y recortado para el juego.
+
 ## Desarrollo en local
 
 ```bash
