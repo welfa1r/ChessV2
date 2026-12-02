@@ -16,11 +16,12 @@ import { EffectComposer } from "three/examples/jsm/postprocessing/EffectComposer
 import { RenderPass } from "three/examples/jsm/postprocessing/RenderPass.js";
 import { UnrealBloomPass } from "three/examples/jsm/postprocessing/UnrealBloomPass.js";
 import { OutputPass } from "three/examples/jsm/postprocessing/OutputPass.js";
-import { PLAYER_COLORS, SIZE, onBoard, type Board, type Player, type Sq } from "@/lib/chess4";
+import { PLAYER_COLORS, PLAYER_NAMES, SIZE, onBoard, type Board, type Player, type Sq } from "@/lib/chess4";
 import type { BurstFx } from "../fx/useGameFx";
 import type { CinematicEvent } from "../fx/cinematics/types";
 import { Fx3D } from "./fx3d";
 import { GpuParticles, Shards, radialTexture } from "./cine3d";
+import { VfxLib, type VfxHandle, type VfxName, type VfxOpts } from "./vfxModels";
 import type { ViewMode } from "../useBoardCamera";
 
 export interface Board3DProps {
@@ -443,8 +444,25 @@ export default function Board3D(props: Board3DProps) {
           next.set(k, obj);
         }),
       );
-      // Lo que queda ya no existe: piezas de un jugador eliminado o capturas no vistas
-      for (const [, obj] of pieces) removeWithFx(obj, "vanish");
+      // Lo que queda ya no existe: piezas de un jugador eliminado o capturas no vistas.
+      // Si un reino entero desaparece, su ejército espera a la explosión (evento "eliminated").
+      const alive = new Set<Player>();
+      b.forEach((row) => row.forEach((p) => p && alive.add(p.o)));
+      const gone = new Map<Player, PieceObj[]>();
+      for (const [, obj] of pieces) {
+        if (!alive.has(obj.o)) gone.set(obj.o, [...(gone.get(obj.o) ?? []), obj]);
+        else removeWithFx(obj, "vanish");
+      }
+      for (const [pl, list] of gone) {
+        fallenArmy.set(pl, list);
+        setTimeout(() => {
+          if (fallenArmy.get(pl) === list) {
+            fallenArmy.delete(pl);
+            list.forEach((o) => removeWithFx(o, "vanish"));
+          }
+        }, 400);
+      }
+      b.forEach((row, r) => row.forEach((p, c) => p?.t === "K" && (lastKing[p.o] = { r, c })));
       pieces.clear();
       for (const [k, v] of next) pieces.set(k, v);
     }
@@ -635,6 +653,200 @@ export default function Board3D(props: Board3DProps) {
       });
     }
 
+
+    // ---------- Efectos animados en GLB (explosión, tomos, círculo de jaque, anillo holográfico) ----------
+    const vfx = new VfxLib();
+    // Reproduce un GLB animado. life: segundos de juego hasta desvanecerse (por defecto, lo que dura su animación).
+    function playVfx(n: VfxName, o: VfxOpts, life?: number, fadeOut = 0.5): VfxHandle | null {
+      const h = vfx.spawn(n, o);
+      if (!h) return null;
+      scene.add(h.root);
+      const total = life ?? h.duration;
+      let t = 0;
+      fx.add((dt) => {
+        if (!h.root.parent) return false; // ya retirado por quien lo creó
+        t += dt;
+        if (!o.loop && t > total - fadeOut) h.fade = Math.max(0, (total - t) / fadeOut);
+        h.update(dt);
+        if (!o.loop && t >= total) {
+          h.dispose();
+          return false;
+        }
+        return true;
+      });
+      return h;
+    }
+    // Retira un efecto en bucle con un fundido.
+    function stopVfx(h: VfxHandle | null, dur = 0.35) {
+      if (!h) return;
+      const f0 = h.fade;
+      tween(dur, (k) => (h.fade = f0 * (1 - k)), () => h.dispose(), true);
+    }
+
+    // Tomos de los cuatro reinos, flotando en la esquina vacía a la derecha de cada uno.
+    const TOME: Record<Player, { kind: string; r: number; c: number }> = {
+      0: { kind: "Warlock", r: 12, c: 12 },
+      1: { kind: "Knight", r: 12, c: 1 },
+      2: { kind: "Blacksmith", r: 1, c: 1 },
+      3: { kind: "Arcanist", r: 1, c: 12 },
+    };
+    const tomes: (VfxHandle | null)[] = [null, null, null, null];
+    vfx.when("tomes", () => {
+      ([0, 1, 2, 3] as Player[]).forEach((pl) => {
+        const d = TOME[pl];
+        const h = vfx.spawn("tomes", {
+          at: new THREE.Vector3(wx(d.c), SQ_TOP, wz(d.r)),
+          scale: 0.7,
+          loop: true,
+          only: (m) => m.name.startsWith(d.kind),
+          recenter: true,
+          intensity: 0.8,
+        });
+        if (!h) return;
+        h.root.rotation.y = HOME_ANGLE[pl] + Math.PI;
+        scene.add(h.root);
+        tomes[pl] = h;
+      });
+    });
+    function updateTomes(dt: number, time: number, turn: Player) {
+      tomes.forEach((h, pl) => {
+        if (!h) return;
+        const on = pl === turn;
+        h.glow += ((on ? 1.9 : 0.75) - h.glow) * Math.min(1, dt * 3);
+        h.root.position.y = SQ_TOP + 0.15 + Math.sin(time * 1.2 + pl * 1.7) * 0.08;
+        if (h.action) h.action.timeScale = on ? 1.4 : 0.5;
+        h.update(dt);
+      });
+    }
+
+    // Círculo rojo bajo cada rey en jaque, mientras dure.
+    const checkRings = new Map<number, VfxHandle>();
+    function updateCheckRings(checks: Sq[], time: number) {
+      const want = new Set(checks.map((k) => k.r * SIZE + k.c));
+      for (const [k, h] of checkRings) if (!want.has(k)) { checkRings.delete(k); stopVfx(h); }
+      for (const k of want) {
+        if (checkRings.has(k) || !vfx.ready("ring")) continue;
+        const r = Math.floor(k / SIZE), c = k % SIZE;
+        const h = playVfx("ring", { at: new THREE.Vector3(wx(c), SQ_TOP + 0.02, wz(r)), scale: 0.24, loop: true, additive: true, intensity: 1.3 });
+        if (h) checkRings.set(k, h);
+      }
+      for (const h of checkRings.values()) h.glow = 1 + Math.sin(time * 7) * 0.35;
+    }
+
+    // Anillo holográfico bajo la pieza seleccionada.
+    let selRing: VfxHandle | null = null, selKey = -1;
+    function updateSelection(sel: Sq | null, turn: Player) {
+      const k = sel ? sel.r * SIZE + sel.c : -1;
+      if (k === selKey) return;
+      selKey = k;
+      stopVfx(selRing, 0.2);
+      selRing = null;
+      if (!sel || !vfx.ready("aperture")) return;
+      selRing = playVfx("aperture", {
+        at: new THREE.Vector3(wx(sel.c), SQ_TOP + 0.02, wz(sel.r)), scale: 0.045, loop: true, additive: true,
+        tint: new THREE.Color(PLAYER_COLORS[turn]), tintAmount: 0.35, speed: 1.2,
+      });
+    }
+
+    // Últimas posiciones conocidas de cada rey (cuando un reino cae, su rey ya no está en el tablero).
+    const lastKing: (Sq | null)[] = [null, null, null, null];
+    // Ejército de un reino que acaba de caer: espera a su efecto para desintegrarse.
+    const fallenArmy = new Map<Player, PieceObj[]>();
+
+    // CAE UN REINO. Anticipación: el círculo se dibuja bajo el rey. Impacto: columna de fuego y el
+    // ejército se rompe en oleada desde el rey. Recuperación: humo y brasas.
+    function kingdomFalls(pl: Player, hex: string) {
+      const k = lastKing[pl];
+      const at = k ? new THREE.Vector3(wx(k.c), 0, wz(k.r)) : new THREE.Vector3(Math.sin(HOME_ANGLE[pl]) * 5.5, 0, Math.cos(HOME_ANGLE[pl]) * 5.5);
+      const col = new THREE.Color(hex);
+      const SPEED = 2.4, IMPACT = 100 / 24 / SPEED; // fotograma 100 del GLB
+      diveTo(at, IMPACT + 1.6);
+      exposureBase = 0.85;
+      playVfx("explosion", { at: at.clone().setY(SQ_TOP + 0.01), scale: 0.026, speed: SPEED, additive: true, tint: col, tintAmount: 0.25, intensity: 1.1 }, 200 / 24 / SPEED, 0.6);
+      fx.charge(at, col, IMPACT, 220);
+      fx.crackle(at, col, IMPACT);
+      // el ejército tiembla mientras se carga el círculo
+      const army = fallenArmy.get(pl) ?? [];
+      fallenArmy.delete(pl);
+      for (const a of army) {
+        const r = a.root, x0 = r.position.x, z0 = r.position.z;
+        tween(IMPACT, (kk) => {
+          r.position.x = x0 + (Math.random() - 0.5) * 0.05 * kk;
+          r.position.z = z0 + (Math.random() - 0.5) * 0.05 * kk;
+        });
+      }
+      fx.later(IMPACT, () => {
+        exposureBase = 1.05;
+        slowMo(0.35, 0.01);
+        fx.later(0.25, () => slowMo(1, 1.2));
+        fx.flash(at, col, 150, 0.5);
+        fx.exposureKick = 0.45;
+        bloomKick = 0.9;
+        fx.addTrauma(1);
+        fx.shockwave(at, col, 9, 0.9);
+        fx.shockwave(at, WARM, 12, 1.2, 0.12);
+        scorch(at, hex, 5);
+        // oleada: cada pieza se rompe según su distancia al rey
+        for (const a of army) {
+          const d = a.root.position.distanceTo(at);
+          fx.later(d * 0.05, () => shatter(a, a.root.position.clone().setY(SQ_TOP), 0.7));
+        }
+        fx.particles(new GpuParticles(at.clone().setY(0.6), {
+          n: 1500, speed: [3, 12], up: [2, 9], life: [0.7, 2], gravity: 6, drag: 1.3, size: 0.11, swirl: 0.3, spread: 0.5,
+          colorA: WARM, colorB: col, dir: "sphere",
+        }));
+        fx.particles(new GpuParticles(at.clone().setY(0.3), {
+          n: 600, speed: [0.3, 1.5], up: [0.8, 2.5], life: [1.8, 3.4], gravity: -0.4, drag: 0.5, size: 0.5, swirl: 0.4, spread: 1.6,
+          colorA: new THREE.Color(0x3a332c), colorB: new THREE.Color(0x0d0b0a), dir: "up", delay: 0.6, blend: "normal", alpha: 0.4,
+        }));
+        setTitle({ key: Date.now(), text: "¡UN REINO HA CAÍDO!", sub: `Cae el reino ${PLAYER_NAMES[pl]}`, color: hex });
+      });
+    }
+
+    // VICTORIA. La cámara gira alrededor del rey ganador, su tomo vuela hasta él y llueve confeti de su color.
+    let orbit: { center: THREE.Vector3; t: number; dur: number; theta0: number } | null = null;
+    function victory(pl: Player, hex: string) {
+      const k = lastKing[pl];
+      const at = k ? new THREE.Vector3(wx(k.c), 0, wz(k.r)) : new THREE.Vector3();
+      const col = new THREE.Color(hex);
+      const cur = new THREE.Spherical().setFromVector3(camera.position.clone().sub(controls.target));
+      flyTo(new THREE.Spherical(12, 1.0, cur.theta), 0.9, at.clone().setY(0.8));
+      fx.later(0.9, () => (orbit = { center: at.clone().setY(0.8), t: 0, dur: 5, theta0: cur.theta }));
+      pillar(at, hex, 2.2);
+      fx.charge(at, col, 0.6, 200);
+      fx.later(0.6, () => {
+        fx.flash(at, col, 140, 0.6);
+        bloomKick = 0.8;
+        fx.addTrauma(0.6);
+        fx.shockwave(at, col, 10, 1.1);
+        fx.dome(at, col, 3.2, 1);
+        for (let i = 0; i < 3; i++) fx.later(i * 0.35, () => fx.bolt(at.clone().add(new THREE.Vector3((Math.random() - 0.5) * 2, 14, (Math.random() - 0.5) * 2)), at.clone().setY(0.3), col, 0.35, 1.1, 3));
+        setTitle({ key: Date.now(), text: "¡VICTORIA!", sub: `El reino ${PLAYER_NAMES[pl]} reina sobre todos`, color: hex });
+      });
+      // confeti en 3D (dos tandas)
+      for (let w = 0; w < 2; w++)
+        fx.later(0.7 + w * 1.2, () =>
+          fx.particles(new GpuParticles(at.clone().setY(7), {
+            n: 1200, speed: [1, 6], up: [0, 3], life: [2.2, 3.5], gravity: 3.5, drag: 0.9, size: 0.16, swirl: 0.9, spread: 3,
+            colorA: col.clone().lerp(WARM, 0.3), colorB: new THREE.Color(0xffd36a), dir: "sphere", blend: "normal", alpha: 0.95,
+          })),
+        );
+      // el tomo del ganador vuela hasta su rey y se queda brillando
+      const tm = tomes[pl];
+      if (tm) {
+        const from = tm.root.position.clone();
+        const to = at.clone().add(new THREE.Vector3(0, 2.6, 0));
+        tween(1.4, (kk) => {
+          const e = easeInOut(kk);
+          tm.root.position.lerpVectors(from, to, e).setY(from.y + (to.y - from.y) * e + Math.sin(Math.PI * e) * 2);
+          tm.root.rotation.y += 0.05;
+          tm.glow = 1 + e * 1.5;
+        });
+        // al acabar la celebración vuelve a su esquina (importa en el panel de pruebas y en la revancha)
+        fx.later(7, () => tween(1.2, (kk) => tm.root.position.lerpVectors(to, from, easeInOut(kk))));
+      }
+    }
+
     // ---------- Cámara ----------
     let mode: ViewMode = "fixed";
     let view: Player = 0;
@@ -781,7 +993,23 @@ export default function Board3D(props: Board3DProps) {
       sideLights.forEach((l, i) => (l.intensity += ((i === p.turn ? 40 : 10) - l.intensity) * Math.min(1, dt * 4)));
       paintCells(time);
       placeMarkers(time);
-      if (mode === "free" && !camTween) controls.update();
+      updateTomes(dt, time, p.turn);
+      updateCheckRings(p.checks, time);
+      updateSelection(p.selected, p.turn);
+      if (orbit && !camTween) {
+        // cámara de victoria: vuelta lenta alrededor del ganador
+        orbit.t += dt;
+        const k = orbit.t / orbit.dur;
+        const th = orbit.theta0 + easeInOut(Math.min(1, k)) * Math.PI * 1.2;
+        camera.position.setFromSpherical(new THREE.Spherical(12 - k * 2, 1.0 - k * 0.15, th)).add(orbit.center);
+        controls.target.copy(orbit.center);
+        camera.lookAt(orbit.center);
+        if (k >= 1) {
+          orbit = null;
+          if (mode === "fixed") flyTo(fixedPose(view), 1.4);
+          else flyTo(new THREE.Spherical(24, 0.72, th), 1.4);
+        }
+      } else if (mode === "free" && !camTween) controls.update();
       // efectos 3D y temblor de cámara
       fx.update(gdt, dt);
       renderer.toneMappingExposure = exposureBase + fx.exposureKick;
@@ -906,23 +1134,36 @@ export default function Board3D(props: Board3DProps) {
               fx.bolt(pos(k).setY(12), pos(k).setY(0.2), col, 0.3, 0.8, 2);
               fx.flash(pos(k), col, 70, 0.3);
               fx.addTrauma(0.3);
+              // En el panel de pruebas no hay jaque real: el círculo sale un momento
+              const key = k.r * SIZE + k.c;
+              if (!checkRings.has(key)) {
+                const h = playVfx("ring", { at: pos(k).setY(SQ_TOP + 0.02), scale: 0.24, loop: true, additive: true, intensity: 1.3 });
+                if (h) fx.later(2.5, () => stopVfx(h));
+              }
             }
             break;
           }
-          case "eliminated":
-            for (let i = 0; i < 4; i++)
-              fx.later(i * 0.18, () => {
-                const a = HOME_ANGLE[e.player];
-                const p = new THREE.Vector3(Math.sin(a) * 5.8 + (Math.random() - 0.5) * 6 * Math.cos(a), 0, Math.cos(a) * 5.8 + (Math.random() - 0.5) * 6 * Math.sin(a));
-                fx.strike(p, col);
-              });
+          case "eliminated": {
+            const k = kingOf(e.player);
+            if (k) lastKing[e.player] = k;
+            if (vfx.ready("explosion")) kingdomFalls(e.player, e.color);
+            else
+              for (let i = 0; i < 4; i++)
+                fx.later(i * 0.18, () => {
+                  const a = HOME_ANGLE[e.player];
+                  const p = new THREE.Vector3(Math.sin(a) * 5.8 + (Math.random() - 0.5) * 6 * Math.cos(a), 0, Math.cos(a) * 5.8 + (Math.random() - 0.5) * 6 * Math.sin(a));
+                  fx.strike(p, col);
+                });
             break;
+          }
           case "win": {
             const k = kingOf(e.player);
-            fx.storm(col, k ? pos(k) : new THREE.Vector3());
+            if (k) lastKing[e.player] = k;
+            victory(e.player, e.color);
             break;
           }
           case "start":
+            playVfx("aperture", { at: new THREE.Vector3(0, SQ_TOP + 0.03, 0), scale: 0.22, additive: true, intensity: 1.2 }, undefined, 0.8);
             fx.flash(new THREE.Vector3(), new THREE.Color(0xbfe0ff), 160, 0.6);
             fx.shockwave(new THREE.Vector3(), new THREE.Color(0xbfe0ff), 10, 1);
             fx.later(0.75, () => fx.addTrauma(0.35));
