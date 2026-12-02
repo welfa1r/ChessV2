@@ -81,7 +81,6 @@ lib/store.ts                 Redis (producción) o memoria (local)
 
 ## Pendiente
 
-- **Cinemáticas al estilo Yu-Gi-Oh! Master Duel** (las hará Valentin). Ya está preparada la estructura en `components/fx/cinematics/`:
   - `types.ts`: los eventos que pueden lanzar una cinemática (inicio, captura, jaque, coronación, eliminación, victoria).
   - `registry.ts`: lista `CINEMATICS` donde registrar cada animación y a qué evento responde (ahora vacía).
   - `CinematicLayer.tsx`: capa a pantalla completa que ya está enganchada a la sala y reproduce la cinemática que toque.
