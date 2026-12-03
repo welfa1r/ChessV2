@@ -8,12 +8,13 @@ Hecho con **Next.js 16 + TypeScript**, listo para desplegar en **Vercel**.
 
 - Tablero en cruz de 14×14 (160 casillas). Cada jugador empieza en un lado.
 - Turnos en sentido horario: Rojo → Azul → Amarillo → Verde.
-- Las piezas se mueven como en el ajedrez normal (sin enroque ni captura al paso por ahora).
+- El rey puede enrocar por ambos lados con una torre original si ninguno de los dos se ha movido. Las casillas intermedias deben estar libres y el rey no puede estar en jaque, pasar por jaque ni acabar en jaque.
+- Si un peón avanza dos casillas, un peón rival puede capturarlo al paso moviéndose en diagonal a la casilla que saltó, si sigue vacía. En esta modalidad cada rival tiene la oportunidad en su turno, hasta que vuelva a tocarle al dueño del peón.
 - Los peones avanzan hacia el lado contrario y, al llegar a la fila central (la 8ª desde su lado), coronan: el jugador elige dama, torre, alfil o caballo.
 - No puedes hacer una jugada que deje a tu rey en jaque.
 - Jaque mate o ahogado en tu turno: quedas eliminado y tus piezas desaparecen.
 - Si alguien te captura el rey antes de tu turno, también quedas eliminado.
-- Gana el último jugador que quede.
+- Gana el último jugador que quede. Esta modalidad de eliminación conserva la promoción en la octava fila del [ajedrez a cuatro de Chess.com](https://support.chess.com/en/articles/8614233-4-player-chess-4pc) y prescinde de su sistema de puntos.
 - El anfitrión (el primero que se sienta) puede empezar con 2, 3 o 4 jugadores. Los puestos vacíos no juegan.
 
 ## Menú, sonido y voces
@@ -86,6 +87,5 @@ lib/store.ts                 Redis (producción) o memoria (local)
   - `CinematicLayer.tsx`: capa a pantalla completa que ya está enganchada a la sala y reproduce la cinemática que toque.
   - Recursos en `public/fx/`. Usar arte y sonido propios: inspirarse en el estilo, no copiar recursos del juego.
 
-- Enroque y captura al paso.
 - Sistema de puntos como en el modo "todos contra todos".
 - Reloj por jugador.

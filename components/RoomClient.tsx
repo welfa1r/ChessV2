@@ -132,7 +132,7 @@ export default function RoomClient({ id }: { id: string }) {
 
   const targets = useMemo(() => {
     if (!game || !selected || !myTurn) return [];
-    return legalMovesFrom(game.board, selected, game.alive);
+    return legalMovesFrom(game.board, selected, game.alive, game.passes);
   }, [game, selected, myTurn]);
 
   const checkedKings = useMemo(() => {

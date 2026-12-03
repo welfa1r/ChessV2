@@ -8,6 +8,7 @@ export type Player = 0 | 1 | 2 | 3;
 export interface Piece {
   t: PieceType;
   o: Player;
+  castleEligible?: true;
 }
 export type Board = (Piece | null)[][];
 export interface Sq {
@@ -35,7 +36,7 @@ const FORWARD: Sq[] = [
 ];
 
 export function onBoard(r: number, c: number): boolean {
-  if (r < 0 || c < 0 || r >= SIZE || c >= SIZE) return false;
+  if (!Number.isInteger(r) || !Number.isInteger(c) || r < 0 || c < 0 || r >= SIZE || c >= SIZE) return false;
   const edgeR = r < 3 || r > 10;
   const edgeC = c < 3 || c > 10;
   return !(edgeR && edgeC);
@@ -61,7 +62,8 @@ export function initialBoard(): Board {
     for (let i = 0; i < 8; i++) {
       const back = rotateCW({ r: 13, c: 3 + i }, p);
       const pawn = rotateCW({ r: 12, c: 3 + i }, p);
-      board[back.r][back.c] = { t: BACK_RANK[i], o: p as Player };
+      const t = BACK_RANK[i];
+      board[back.r][back.c] = t === "K" || t === "R" ? { t, o: p as Player, castleEligible: true } : { t, o: p as Player };
       board[pawn.r][pawn.c] = { t: "P", o: p as Player };
     }
   }
@@ -190,25 +192,81 @@ export function inCheck(board: Board, p: Player, alive: boolean[]): boolean {
   return !!k && isAttacked(board, k, opponents(p, alive));
 }
 
-export function applyMove(board: Board, m: Move): { board: Board; captured: Piece | null } {
+interface PawnPass {
+  owner: Player;
+  skipped: Sq;
+  pawn: Sq;
+}
+
+const same = (a: Sq, b: Sq) => a.r === b.r && a.c === b.c;
+
+function passedPawn(board: Board, m: Move, passes: PawnPass[]) {
+  const piece = board[m.from.r][m.from.c];
+  if (piece?.t !== "P" || board[m.to.r][m.to.c]) return;
+  return passes.find(p => p.owner !== piece.o && same(p.skipped, m.to)
+    && board[p.pawn.r][p.pawn.c]?.t === "P" && board[p.pawn.r][p.pawn.c]?.o === p.owner
+    && pawnAttacks(piece.o, m.from).some(sq => same(sq, m.to)));
+}
+
+function castleMoves(board: Board, from: Sq, owner: Player, alive: boolean[]): Sq[] {
+  const home = (file: number) => rotateCW({ r: 13, c: file }, owner);
+  if (!same(from, home(7)) || inCheck(board, owner, alive)) return [];
+  const moves: Sq[] = [];
+  for (const file of [3, 10]) {
+    const corner = home(file);
+    const rook = board[corner.r][corner.c];
+    if (rook?.t !== "R" || rook.o !== owner || !rook.castleEligible) continue;
+    const step = Math.sign(file - 7);
+    let clear = true;
+    for (let i = 7 + step; i !== file; i += step) {
+      const sq = home(i);
+      if (board[sq.r][sq.c]) clear = false;
+    }
+    const transit = home(7 + step);
+    if (clear && !inCheck(applyMove(board, { from, to: transit }).board, owner, alive))
+      moves.push(home(7 + 2 * step));
+  }
+  return moves;
+}
+
+export function applyMove(board: Board, m: Move, passes: PawnPass[] = []): { board: Board; captured: Piece | null } {
   const next = board.map((row) => row.slice());
   const piece = next[m.from.r][m.from.c]!;
-  const captured = next[m.to.r][m.to.c];
+  const captureAt = passedPawn(board, m, passes)?.pawn ?? m.to;
+  const captured = next[captureAt.r][captureAt.c];
+  next[captureAt.r][captureAt.c] = null;
+  if (piece.t === "K" && (Math.abs(m.from.r - m.to.r) === 2 || Math.abs(m.from.c - m.to.c) === 2)) {
+    const short = same(m.to, rotateCW({ r: 13, c: 9 }, piece.o));
+    const corner = rotateCW({ r: 13, c: short ? 10 : 3 }, piece.o);
+    next[corner.r][corner.c] = null;
+    next[(m.from.r + m.to.r) / 2][(m.from.c + m.to.c) / 2] = { t: "R", o: piece.o };
+  }
   next[m.from.r][m.from.c] = null;
-  next[m.to.r][m.to.c] = piece.t === "P" && isPromotionSquare(piece.o, m.to) ? { t: m.promo ?? "Q", o: piece.o } : piece;
+  next[m.to.r][m.to.c] = piece.t === "P" && isPromotionSquare(piece.o, m.to) ? { t: m.promo ?? "Q", o: piece.o } : { t: piece.t, o: piece.o };
   return { board: next, captured };
 }
 
-export function legalMovesFrom(board: Board, from: Sq, alive: boolean[]): Sq[] {
+export function legalMovesFrom(board: Board, from: Sq, alive: boolean[], passes: PawnPass[] = []): Sq[] {
   const piece = board[from.r][from.c];
-  if (!piece) return [];
-  return pseudoMoves(board, from).filter((to) => !inCheck(applyMove(board, { from, to }).board, piece.o, alive));
+  if (!piece || !alive[piece.o]) return [];
+  const candidates = pseudoMoves(board, from);
+  if (piece.t === "K" && piece.castleEligible) candidates.push(...castleMoves(board, from, piece.o, alive));
+  if (piece.t === "P") {
+    for (const to of pawnAttacks(piece.o, from)) {
+      if (onBoard(to.r, to.c) && passedPawn(board, { from, to }, passes)) candidates.push(to);
+    }
+  }
+  return candidates.filter(to => {
+    const result = applyMove(board, { from, to }, passes);
+    const boardAfter = result.captured?.t === "K" ? removePieces(result.board, result.captured.o) : result.board;
+    return !inCheck(boardAfter, piece.o, alive);
+  });
 }
 
-export function hasLegalMove(board: Board, p: Player, alive: boolean[]): boolean {
+export function hasLegalMove(board: Board, p: Player, alive: boolean[], passes: PawnPass[] = []): boolean {
   for (let r = 0; r < SIZE; r++) for (let c = 0; c < SIZE; c++) {
     const x = board[r][c];
-    if (x && x.o === p && legalMovesFrom(board, { r, c }, alive).length) return true;
+    if (x && x.o === p && legalMovesFrom(board, { r, c }, alive, passes).length) return true;
   }
   return false;
 }
@@ -224,7 +282,8 @@ export interface GameState {
   turn: Player;
   alive: boolean[];
   winner: Player | null;
-  lastMove: Move | null;
+  passes?: PawnPass[];
+  lastMove: (Move & { captureAt?: Sq }) | null;
   log: string[];
 }
 
@@ -260,7 +319,8 @@ function advanceTurn(g: GameState, from: Player): void {
     if (checkWinner(g)) return;
     p = ((p + 1) % 4) as Player;
     if (!g.alive[p]) continue;
-    if (hasLegalMove(g.board, p, g.alive)) {
+    g.passes = g.passes?.filter(pass => pass.owner !== p && g.alive[pass.owner]);
+    if (hasLegalMove(g.board, p, g.alive, g.passes)) {
       g.turn = p;
       if (inCheck(g.board, p, g.alive)) g.log.push(`${PLAYER_NAMES[p]} está en jaque.`);
       return;
@@ -275,16 +335,23 @@ export type MoveResult = { ok: true; state: GameState } | { ok: false; error: st
 export function makeMove(state: GameState, player: Player, m: Move): MoveResult {
   if (state.winner !== null) return { ok: false, error: "La partida ha terminado." };
   if (state.turn !== player) return { ok: false, error: "No es tu turno." };
-  const piece = onBoard(m.from.r, m.from.c) ? state.board[m.from.r][m.from.c] : null;
+  if (!m?.from || !m.to || !onBoard(m.from.r, m.from.c) || !onBoard(m.to.r, m.to.c))
+    return { ok: false, error: "Casilla no válida." };
+  const piece = state.board[m.from.r][m.from.c];
   if (!piece || piece.o !== player) return { ok: false, error: "Esa pieza no es tuya." };
-  const legal = legalMovesFrom(state.board, m.from, state.alive);
+  const legal = legalMovesFrom(state.board, m.from, state.alive, state.passes);
   if (!legal.some((s) => s.r === m.to.r && s.c === m.to.c)) return { ok: false, error: "Movimiento ilegal." };
-  if (m.promo !== undefined && !PROMO_TYPES.includes(m.promo)) return { ok: false, error: "Pieza de coronación no válida." };
+  if (m.promo !== undefined && (!PROMO_TYPES.includes(m.promo) || !isPromotion(state.board, m))) return { ok: false, error: "Pieza de coronación no válida." };
 
   const g: GameState = { ...state, alive: state.alive.slice(), log: state.log.slice() };
-  const { board, captured } = applyMove(state.board, m);
+  const { board, captured } = applyMove(state.board, m, state.passes);
   g.board = board;
-  g.lastMove = { from: m.from, to: m.to };
+  const pass = passedPawn(state.board, m, state.passes ?? []);
+  g.lastMove = { from: m.from, to: m.to, ...(pass && { captureAt: pass.pawn }) };
+  g.passes = (state.passes ?? []).filter(p => !same(p.pawn, pass?.pawn ?? m.to));
+  if (piece.t === "P" && (Math.abs(m.from.r - m.to.r) === 2 || Math.abs(m.from.c - m.to.c) === 2)) {
+    g.passes.push({ owner: player, pawn: m.to, skipped: { r: (m.from.r + m.to.r) / 2, c: (m.from.c + m.to.c) / 2 } });
+  }
   const moved = board[m.to.r][m.to.c]!;
   if (piece.t === "P" && moved.t !== "P") g.log.push(`${PLAYER_NAMES[player]} corona un peón.`);
   if (captured && captured.t === "K") eliminate(g, captured.o, `${PLAYER_NAMES[player]} le captura el rey`);
@@ -297,6 +364,13 @@ export function resign(state: GameState, player: Player): GameState {
   if (state.winner !== null || !state.alive[player]) return state;
   const g: GameState = { ...state, alive: state.alive.slice(), log: state.log.slice() };
   eliminate(g, player, "abandona");
-  if (!checkWinner(g) && g.turn === player) advanceTurn(g, player);
+  if (!checkWinner(g)) {
+    if (g.turn === player) advanceTurn(g, player);
+    else if (!hasLegalMove(g.board, g.turn, g.alive, g.passes)) {
+      const stalled = g.turn;
+      eliminate(g, stalled, inCheck(g.board, stalled, g.alive) ? "jaque mate" : "ahogado");
+      advanceTurn(g, stalled);
+    }
+  }
   return g;
 }

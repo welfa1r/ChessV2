@@ -95,12 +95,13 @@ export function useGameFx(room: PublicRoom | null): GameFx & { inject: FxInject 
     let sound: () => void = () => {};
     if (moved && lm) {
       const mover = g0.board[lm.from.r][lm.from.c];
-      const victim = g0.board[lm.to.r][lm.to.c];
+      const captureAt = lm.captureAt ?? lm.to;
+      const victim = g0.board[captureAt.r][captureAt.c];
       const after = g1.board[lm.to.r][lm.to.c];
       next.slide = { key: k, from: lm.from, to: lm.to };
       if (victim) {
         sound = sfx.capture;
-        next.burst = { key: k, at: lm.to, color: PLAYER_COLORS[victim.o] };
+        next.burst = { key: k, at: captureAt, color: PLAYER_COLORS[victim.o] };
         if (mover)
           next.cinematic = {
             key: k,
