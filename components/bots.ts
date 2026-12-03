@@ -21,6 +21,7 @@ import {
   type Sq,
 } from "@/lib/chess4";
 import type { PublicRoom } from "@/lib/rooms";
+import { uid } from "./uid";
 
 export type BotLevel = "facil" | "normal";
 
@@ -61,7 +62,7 @@ async function post(roomId: string, token: string, body: object) {
 
 /** Sienta un bot en ese color. */
 export async function addBot(roomId: string, seat: Player, level: BotLevel) {
-  const token = `bot-${seat}-${crypto.randomUUID()}`;
+  const token = `bot-${seat}-${uid()}`;
   const name = `🤖 Bot ${PLAYER_NAMES[seat]}${level === "facil" ? " (fácil)" : ""}`;
   await post(roomId, token, { action: "join", name, seat });
   saveBots(roomId, { ...getBots(roomId), [seat]: { token, level } });

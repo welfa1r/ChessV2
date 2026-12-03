@@ -8,6 +8,7 @@ import { useEffect, useState } from "react";
 import { PLAYER_COLORS, PLAYER_NAMES, Player, PieceType } from "@/lib/chess4";
 import { sfx, unlockAudio } from "./fx/sfx";
 import { speak } from "./fx/voice";
+import { uid } from "./uid";
 import type { FxInject } from "./fx/useGameFx";
 
 const AT = { r: 7, c: 6 };
@@ -41,7 +42,7 @@ export default function TestPanel({
       await fetch(`/api/rooms/${roomId}`, {
         method: "POST",
         headers: {
-          "x-player-token": `prueba-${seat}-${crypto.randomUUID()}`,
+          "x-player-token": `prueba-${seat}-${uid()}`,
           "Content-Type": "application/json",
         },
         body: JSON.stringify({

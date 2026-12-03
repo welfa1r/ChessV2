@@ -31,6 +31,7 @@ import PieceSprite from "./PieceSprite";
 import Board3D from "./board3d/Board3D";
 import TestPanel from "./TestPanel";
 import { addBot, getBots, removeBot, useBots, type BotLevel } from "./bots";
+import { uid } from "./uid";
 import SettingsButton from "./SettingsPanel";
 
 const POLL_MS = 1000;
@@ -39,12 +40,12 @@ function getToken(): string {
   try {
     let t = readStoredValue(localStorage, "chess-v2-token");
     if (!t) {
-      t = crypto.randomUUID();
+      t = uid();
       localStorage.setItem("chess-v2-token", t);
     }
     return t;
   } catch {
-    return (globalThis as { __t?: string }).__t ??= crypto.randomUUID();
+    return (globalThis as { __t?: string }).__t ??= uid();
   }
 }
 
