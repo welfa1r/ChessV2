@@ -1,4 +1,5 @@
 import { readStoredValue } from "@/lib/browserStorage";
+import { vol as chVol } from "../settings";
 // Efectos de sonido sintetizados con Web Audio (sin archivos de audio).
 
 let ctx: AudioContext | null = null;
@@ -51,7 +52,7 @@ function tone(
   if (opts.slideTo) osc.frequency.exponentialRampToValueAtTime(opts.slideTo, t0 + dur);
   const vol = opts.vol ?? 0.2;
   gain.gain.setValueAtTime(0.0001, t0);
-  gain.gain.exponentialRampToValueAtTime(vol, t0 + 0.01);
+  gain.gain.exponentialRampToValueAtTime(Math.max(0.0001, vol * chVol.sfx()), t0 + 0.01);
   gain.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
   osc.connect(gain).connect(a.destination);
   osc.start(t0);
@@ -72,7 +73,7 @@ function noise(start: number, dur: number, vol = 0.25, filterFreq = 1800): void 
   filter.type = "lowpass";
   filter.frequency.value = filterFreq;
   const gain = a.createGain();
-  gain.gain.value = vol;
+  gain.gain.value = vol * chVol.sfx();
   src.connect(filter).connect(gain).connect(a.destination);
   src.start(t0);
 }

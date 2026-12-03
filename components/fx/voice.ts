@@ -1,6 +1,7 @@
 // Voces del locutor (generadas con ElevenLabs, archivos en /public/voices).
 // Si un archivo falta o el navegador bloquea el audio, simplemente no suena.
 
+import { vol } from "../settings";
 import { isMuted } from "./sfx";
 import { duckMusic } from "./music";
 
@@ -41,7 +42,7 @@ export function speak(line: VoiceLine, volume = 1): void {
   if (!a) return;
   if (current && current !== a) current.pause();
   current = a;
-  a.volume = volume;
+  a.volume = Math.max(0, Math.min(1, volume * vol.voice()));
   a.currentTime = 0;
   // Baja la música mientras habla el locutor (la duración real se conoce al cargar).
   duckMusic(Number.isFinite(a.duration) && a.duration > 0 ? a.duration * 1000 + 300 : 3000);

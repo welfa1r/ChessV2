@@ -6,6 +6,7 @@
 // - Los navegadores no dejan sonar audio hasta el primer gesto: arranca con unlockMusic().
 
 import { isMuted } from "./sfx";
+import { vol } from "../settings";
 
 export type MusicTrack = "menu" | "game";
 
@@ -67,7 +68,7 @@ function tick(): void {
     }
     const step = v.rate * dt;
     v.gain = v.gain < v.target ? Math.min(v.target, v.gain + step) : Math.max(v.target, v.gain - step);
-    v.el.volume = Math.max(0, Math.min(1, (intense ? BASE * 1.35 : BASE) * duck * v.gain));
+    v.el.volume = Math.max(0, Math.min(1, (intense ? BASE * 1.35 : BASE) * 1.6 * vol.music() * duck * v.gain));
     const rate = intense ? 1.08 : 1;
     if (v.el.playbackRate !== rate) {
       v.el.preservesPitch = true;

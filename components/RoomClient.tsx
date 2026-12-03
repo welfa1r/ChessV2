@@ -28,6 +28,7 @@ import "./boardCamera.css";
 import PieceSprite from "./PieceSprite";
 import Board3D from "./board3d/Board3D";
 import TestPanel from "./TestPanel";
+import SettingsButton from "./SettingsPanel";
 
 const POLL_MS = 1000;
 
@@ -126,6 +127,16 @@ export default function RoomClient({ id }: { id: string }) {
     else setRoom(data);
   }
 
+  // Llegada desde el menú (crear o unirse): te sienta solo con tu nombre en el primer color libre.
+  const autoDone = useRef(false);
+  useEffect(() => {
+    if (!room || autoDone.current) return;
+    if (!new URLSearchParams(location.search).has("auto")) return;
+    autoDone.current = true;
+    history.replaceState(null, "", location.pathname);
+    if (room.status === "lobby" && room.you === null && room.seats.some((s) => !s)) act({ action: "join", name: name || "Jugador" });
+  }, [room]); // eslint-disable-line react-hooks/exhaustive-deps
+
   const game = room?.game ?? null;
   const you = room?.you ?? null;
   const view = you ?? 0;
@@ -199,6 +210,7 @@ export default function RoomClient({ id }: { id: string }) {
         >
           {muted ? "🔇" : "🔊"}
         </button>
+        <SettingsButton />
         <button
           onClick={() => {
             navigator.clipboard?.writeText(link);
@@ -306,7 +318,30 @@ export default function RoomClient({ id }: { id: string }) {
                   </p>
                 </>
               ) : (
-                <p>Comparte el enlace de la sala. El anfitrión puede empezar con 2, 3 o 4 jugadores.</p>
+                <div className="invite">
+                  <p>Invita a tus amigos con este código:</p>
+                  <div className="inviteCode">{room.id}</div>
+                  <div className="inviteBtns">
+                    <button
+                      className="primary"
+                      onClick={() => {
+                        navigator.clipboard?.writeText(link);
+                        setCopied(true);
+                        setTimeout(() => setCopied(false), 1500);
+                      }}
+                    >
+                      {copied ? "¡Copiado!" : "📋 Copiar enlace"}
+                    </button>
+                    <button onClick={() => navigator.clipboard?.writeText(room.id)}>Copiar código</button>
+                  </div>
+                  <p className="inviteHint">
+                    {you === null
+                      ? "Elige tu color en la lista de la derecha para sentarte."
+                      : room.isHost
+                        ? "Cuando estéis al menos 2, pulsa «Empezar partida»."
+                        : "Espera a que el anfitrión empiece la partida."}
+                  </p>
+                </div>
               )}
             </div>
           )}

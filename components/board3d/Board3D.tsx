@@ -20,7 +20,8 @@ import { PLAYER_COLORS, PLAYER_NAMES, SIZE, onBoard, type Board, type Player, ty
 import type { BurstFx } from "../fx/useGameFx";
 import type { CinematicEvent } from "../fx/cinematics/types";
 import { Fx3D } from "./fx3d";
-import { GpuParticles, Shards, radialTexture } from "./cine3d";
+import { GpuParticles, Shards, radialTexture, particleScale } from "./cine3d";
+import { QUALITY, getSettings, onSettings, type Quality } from "../settings";
 import { VfxLib, type VfxHandle, type VfxName, type VfxOpts } from "./vfxModels";
 import type { ViewMode } from "../useBoardCamera";
 
@@ -161,6 +162,25 @@ export default function Board3D(props: Board3DProps) {
     composer.addPass(new RenderPass(scene, camera));
     const bloom = new UnrealBloomPass(new THREE.Vector2(512, 512), 0.5, 0.55, 0.85);
     composer.addPass(bloom);
+    // Calidad (Ajustes): resolución, sombras, bloom y cantidad de partículas. Se aplica al momento.
+    const applyQuality = (q: Quality) => {
+      const Q = QUALITY[q];
+      const pr = Math.min(window.devicePixelRatio, Q.pixelRatio);
+      renderer.setPixelRatio(pr);
+      composer.setPixelRatio(pr);
+      if (host.clientWidth && host.clientHeight) composer.setSize(host.clientWidth, host.clientHeight);
+      if (renderer.shadowMap.enabled !== Q.shadows) {
+        renderer.shadowMap.enabled = Q.shadows;
+        scene.traverse((o) => {
+          const m = (o as THREE.Mesh).material as THREE.Material | THREE.Material[] | undefined;
+          if (m) (Array.isArray(m) ? m : [m]).forEach((mm) => (mm.needsUpdate = true));
+        });
+      }
+      bloom.enabled = Q.bloom;
+      particleScale.v = Q.particles;
+    };
+    applyQuality(getSettings().quality);
+    const offSettings = onSettings((st) => applyQuality(st.quality));
     composer.addPass(new OutputPass());
     let bloomKick = 0;
     let timeScale = 1, timeTarget = 1, timeRamp = 0;
@@ -1067,7 +1087,7 @@ export default function Board3D(props: Board3DProps) {
       if (!w || !h) return;
       renderer.setSize(w, h);
       composer.setSize(w, h);
-      composer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+      composer.setPixelRatio(Math.min(window.devicePixelRatio, QUALITY[getSettings().quality].pixelRatio));
       camera.aspect = w / h;
       // En pantallas estrechas alejamos la cámara para que quepa el tablero
       camera.fov = w / h < 1 ? 38 + (1 - w / h) * 30 : 38;
@@ -1237,6 +1257,7 @@ export default function Board3D(props: Board3DProps) {
     );
 
     return () => {
+      offSettings();
       renderer.setAnimationLoop(null);
       ro.disconnect();
       el.removeEventListener("pointerdown", onDown);

@@ -59,12 +59,16 @@ export interface ParticleOpts {
   alpha?: number;
 }
 
+// Multiplicador global de partículas según la calidad elegida en Ajustes.
+export const particleScale = { v: 1 };
+
 export class GpuParticles {
   points: THREE.Points;
   mat: THREE.ShaderMaterial;
   t = 0;
   maxLife: number;
   constructor(origin: THREE.Vector3, o: ParticleOpts) {
+    o = { ...o, n: Math.max(8, Math.round(o.n * particleScale.v)) };
     const g = new THREE.BufferGeometry();
     const pos = new Float32Array(o.n * 3), vel = new Float32Array(o.n * 3), life = new Float32Array(o.n), seed = new Float32Array(o.n), delay = new Float32Array(o.n);
     const r = (a: [number, number]) => a[0] + Math.random() * (a[1] - a[0]);
