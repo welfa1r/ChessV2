@@ -39,6 +39,8 @@ export interface Board3DProps {
   mode: ViewMode;
   camCmd: { key: number; kind: "turn" | "reset"; deg?: number } | null;
   intro: number;
+  // Portada del juego: sin piezas antes de entrar, los ejércitos caen por turnos y la cámara gira despacio.
+  attract?: "gate" | "intro" | "menu";
   shake: number;
   burst: BurstFx | null;
   event: (CinematicEvent & { key: number; color: string }) | null;
@@ -57,6 +59,8 @@ const reduced = () => typeof window !== "undefined" && window.matchMedia?.("(pre
 
 // Hacia dónde está el lado de cada jugador (rojo abajo = +z, luego giro horario).
 const HOME_ANGLE = [0, -Math.PI / 2, Math.PI, Math.PI / 2];
+// Giro de cada pieza para que mire al centro. El caballo del modelo viene mirando al revés que el resto.
+const facing = (o: Player, t: string) => HOME_ANGLE[o] + (t === "N" ? 0 : Math.PI);
 
 type Tween = { t: number; dur: number; step: (k: number) => void; done?: () => void; real?: boolean };
 interface PieceObj {
@@ -429,7 +433,7 @@ export default function Board3D(props: Board3DProps) {
         });
         m.scale.setScalar(PIECE_SCALE);
         // Cada ejército mira hacia el centro del tablero
-        m.rotation.y = HOME_ANGLE[o] + Math.PI;
+        m.rotation.y = facing(o, t);
         root.add(m);
       }
       root.userData = { o, t };
@@ -626,7 +630,7 @@ export default function Board3D(props: Board3DProps) {
       const body = new THREE.MeshPhysicalMaterial({ color: col, roughness: 0.32, clearcoat: 1, clearcoatRoughness: 0.05, emissive: col, emissiveIntensity: 1.2, transparent: true });
       const base = new THREE.MeshPhysicalMaterial({ color: 0x17121c, metalness: 0.7, roughness: 0.28, clearcoat: 1, transparent: true, emissive: col, emissiveIntensity: 0.6 });
       const inner = innerMat(PLAYER_COLORS[obj.o]);
-      const rot = new THREE.Euler(0, HOME_ANGLE[obj.o] + Math.PI, 0);
+      const rot = new THREE.Euler(0, facing(obj.o, obj.t), 0);
       const pieces3 = tpls.map(({ obj: tpl, center }) => {
         const holder = new THREE.Group();
         const m = tpl.clone(true);
@@ -1174,6 +1178,19 @@ export default function Board3D(props: Board3DProps) {
       updateTomes(dt, time, p.turn);
       updateCheckRings(p.checks, time);
       updateSelection(p.selected, p.turn);
+      if (p.attract) {
+        pieceLayer.visible = p.attract !== "gate";
+        if (!camTween && !orbit) {
+          // portada: vuelta lenta y baja alrededor del tablero
+          const cur = new THREE.Spherical().setFromVector3(camera.position);
+          const goalR = p.attract === "menu" ? 23 : 21;
+          cur.radius += (goalR - cur.radius) * Math.min(1, dt * 0.6);
+          cur.phi += (0.92 - cur.phi) * Math.min(1, dt * 0.6);
+          cur.theta += dt * 0.06;
+          camera.position.setFromSpherical(cur);
+          camera.lookAt(0, 0, 0);
+        }
+      }
       if (orbit && !camTween) {
         // cámara de victoria: vuelta lenta alrededor del ganador
         orbit.t += dt;
@@ -1228,6 +1245,34 @@ export default function Board3D(props: Board3DProps) {
 
     // ---------- API para los efectos de React ----------
     let ready = false;
+    let pendingIntro = false;
+    // Portada: cada ejército cae del cielo por turnos (Rojo, Azul, Amarillo, Verde) y rebota en su casilla.
+    function armyIntro() {
+      const seq = [0, 0, 0, 0];
+      for (const [, obj] of pieces) {
+        const r = obj.root, delay = 0.35 + obj.o * 0.5 + seq[obj.o]++ * 0.022, total = 0.75 + delay;
+        r.visible = false;
+        r.position.y = SQ_TOP + 7;
+        tween(total, (k) => {
+          const kk = Math.max(0, (k * total - delay) / 0.75);
+          if (kk <= 0) return;
+          r.visible = true;
+          const e = 1 - Math.pow(1 - Math.min(1, kk), 3);
+          r.position.y = SQ_TOP + (1 - e) * 7 + Math.sin(Math.min(1, kk) * Math.PI) * 0.4 * (1 - kk);
+          const sq = kk < 0.85 ? 1 : 1 - Math.sin(((kk - 0.85) / 0.15) * Math.PI) * 0.18;
+          r.scale.set(1 / Math.sqrt(sq), sq, 1 / Math.sqrt(sq));
+        }, () => {
+          r.scale.set(1, 1, 1);
+          r.position.y = SQ_TOP;
+          fx.sparks(new THREE.Vector3(r.position.x, SQ_TOP, r.position.z), new THREE.Color(PLAYER_COLORS[obj.o]), 6, 0.35);
+        }, true);
+      }
+      fx.later(0.35 + 3 * 0.5 + 0.9, () => {
+        addRipple(0, 0, "#f3d77a", 7, 0.35);
+        sigilKick = 1;
+        bloomKick = 0.5;
+      });
+    }
     api.current = {
       sync: (np, prev) => {
         if (!ready) return;
@@ -1248,6 +1293,11 @@ export default function Board3D(props: Board3DProps) {
         flyTo(new THREE.Spherical(cur.radius, cur.phi, cur.theta + ((c.deg ?? 90) * Math.PI) / 180), 0.7);
       },
       intro: () => {
+        if (!ready) {
+          pendingIntro = true;
+          return;
+        }
+        if (propsRef.current.attract) return armyIntro();
         let i = 0;
         const bounce = (x: number) => {
           const n = 7.5625, d = 2.75;
@@ -1356,7 +1406,7 @@ export default function Board3D(props: Board3DProps) {
             break;
           }
           case "start":
-            playVfx("aperture", { at: new THREE.Vector3(0, SQ_TOP + 0.03, 0), scale: 0.22, additive: true, intensity: 1.2 }, undefined, 0.8);
+            playVfx("aperture", { at: new THREE.Vector3(0, SQ_TOP + 0.03, 0), scale: 0.22, additive: true, intensity: 0.6 }, undefined, 0.8);
             fx.flash(new THREE.Vector3(), new THREE.Color(0xbfe0ff), 160, 0.6);
             fx.shockwave(new THREE.Vector3(), new THREE.Color(0xbfe0ff), 10, 1);
             fx.later(0.75, () => fx.addTrauma(0.35));
@@ -1395,6 +1445,10 @@ export default function Board3D(props: Board3DProps) {
         const p = propsRef.current;
         placeAll(p.board);
         api.current?.setMode(p.mode, p.view);
+        if (pendingIntro) {
+          pendingIntro = false;
+          api.current?.intro();
+        }
       },
       undefined,
       () => propsRef.current.onError(),

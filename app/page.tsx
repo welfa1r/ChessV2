@@ -4,7 +4,7 @@ import { readStoredValue } from "@/lib/browserStorage";
 import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import Starfield from "@/components/menu/Starfield";
-import BoardIntro from "@/components/menu/BoardIntro";
+import MenuBoard3D from "@/components/menu/MenuBoard3D";
 import { isMuted, setMuted, sfx, unlockAudio } from "@/components/fx/sfx";
 import { preloadVoices, speak } from "@/components/fx/voice";
 import SettingsButton from "@/components/SettingsPanel";
@@ -112,7 +112,7 @@ export default function Home() {
           <span key={i} style={{ "--c": k.color, "--r": `${i * 90 + 45}deg` } as React.CSSProperties} />
         ))}
       </div>
-      <BoardIntro mode={phase} />
+      <MenuBoard3D mode={phase} />
 
       <div className="menuTopRight">
       <SettingsButton />

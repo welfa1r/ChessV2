@@ -280,30 +280,31 @@ export default function RoomClient({ id }: { id: string }) {
 
       <div className="layout">
         <section className="boardWrap">
-          {game ? (
-            <div className={`boardCam ${use3D ? "" : "flat"}`}>
+          {game || use3D ? (
+            // Un solo tablero 3D para la sala de espera y la partida: al empezar no se vuelve a montar
+            <div className={`boardCam ${use3D ? "" : "flat"} ${game ? "" : "lobby3d"}`}>
             {/* En 3D, coronación, caída y victoria llevan su título dentro del tablero */}
             <Banner banner={use3D && fx.banner && ["promo", "out", "win"].includes(fx.banner.kind) ? null : fx.banner} />
             {use3D ? (
               <Board3D
-                board={game.board}
-                lastMove={game.lastMove}
-                turn={game.winner ?? game.turn}
+                board={game ? game.board : lobbyBoard}
+                lastMove={game ? game.lastMove : null}
+                turn={game ? game.winner ?? game.turn : ((you ?? 0) as Player)}
                 view={view}
-                selected={selected}
-                targets={targets}
-                checks={checkedKings}
+                selected={game ? selected : null}
+                targets={game ? targets : []}
+                checks={game ? checkedKings : []}
                 mine={you}
-                mode={camera.mode}
+                mode={game ? camera.mode : "fixed"}
                 camCmd={camera.cmd}
                 intro={fx.intro}
                 shake={fx.shake}
                 burst={fx.burst}
                 event={fx.cinematic}
-                onSquare={clickSquare}
+                onSquare={game ? clickSquare : () => {}}
                 onError={() => setUse3D(false)}
               />
-            ) : (
+            ) : game ? (
             <div
               ref={boardRef}
               className={["board", introOn && "intro", myTurn && "myTurn"].filter(Boolean).join(" ")}
@@ -358,30 +359,8 @@ export default function RoomClient({ id }: { id: string }) {
                 );
               })}
             </div>
-            )}
-            </div>
-          ) : use3D ? (
-            // Sala de espera sobre el tablero 3D: las piezas aparecen según se sientan los jugadores
-            <div className="boardCam lobby3d">
-              <Board3D
-                board={lobbyBoard}
-                lastMove={null}
-                turn={(you ?? 0) as Player}
-                view={view}
-                selected={null}
-                targets={[]}
-                checks={[]}
-                mine={you}
-                mode="fixed"
-                camCmd={camera.cmd}
-                intro={0}
-                shake={0}
-                burst={null}
-                event={null}
-                onSquare={() => {}}
-                onError={() => setUse3D(false)}
-              />
-              <div className="lobbyOverlay">{lobbyCard}</div>
+            ) : null}
+            {!game && <div className="lobbyOverlay">{lobbyCard}</div>}
             </div>
           ) : (
             lobbyCard

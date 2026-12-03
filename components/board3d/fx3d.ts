@@ -174,6 +174,8 @@ export class Fx3D {
   }
 
   flash(at: THREE.Vector3, color: THREE.Color, power = 120, dur = 0.4) {
+    // Valentin lo veía demasiado blanco: todos los destellos a la mitad de fuerza.
+    power *= 0.5;
     const l = this.lights[this.nextLight++ % this.lights.length];
     l.color.copy(color).lerp(WHITE, 0.4);
     l.intensity = power;
@@ -188,7 +190,7 @@ export class Fx3D {
       t += this.rdt;
       const k = Math.min(1, t / dur);
       l.intensity = power * Math.pow(1 - k, 3);
-      spr.material.opacity = 0.75 * Math.pow(1 - k, 2);
+      spr.material.opacity = 0.38 * Math.pow(1 - k, 2);
       spr.scale.setScalar(1.5 + k * 2.5);
       if (k >= 1) {
         l.intensity = 0;

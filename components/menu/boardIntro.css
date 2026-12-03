@@ -147,3 +147,20 @@
     animation: none;
   }
 }
+
+/* Portada 3D (MenuBoard3D): el lienzo ocupa el fondo y no recibe clics. */
+.menu3d {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  pointer-events: none;
+  transition: opacity 1.2s ease, filter 1.2s ease;
+}
+.m3d-gate {
+  opacity: 0.55;
+  filter: blur(1px);
+}
+.m3d-menu {
+  opacity: 0.6;
+  filter: saturate(0.85) brightness(0.8);
+}
