@@ -15,7 +15,9 @@ import {
   inCheck,
   isPromotion,
   legalMovesFrom,
+  initialBoard,
   onBoard,
+  removePieces,
   rotateCW,
 } from "@/lib/chess4";
 import type { PublicRoom } from "@/lib/rooms";
@@ -171,6 +173,14 @@ export default function RoomClient({ id }: { id: string }) {
     } else setSelected(null);
   }
 
+  const lobbyBoard = useMemo(() => {
+    let b = initialBoard();
+    room?.seats.forEach((st, i) => {
+      if (!st) b = removePieces(b, i as Player);
+    });
+    return b;
+  }, [room?.seats.map((x) => (x ? 1 : 0)).join("")]); // eslint-disable-line react-hooks/exhaustive-deps
+
   if (error && !room) {
     return (
       <main className="home">
@@ -184,6 +194,52 @@ export default function RoomClient({ id }: { id: string }) {
 
   const link = typeof window !== "undefined" ? window.location.href : "";
   const seatedCount = room.seats.filter(Boolean).length;
+  const lobbyCard = room && (
+            <div className="lobbyNote">
+                <p>Esperando jugadores ({seatedCount}/4).</p>
+                {you === null && seatedCount === 4 ? (
+                  <>
+                    {/* Sala llena sin ti (p. ej. rellenada con bots de prueba): nadie de aquí puede empezarla. */}
+                    <p>La sala está llena y no tienes puesto, así que no puedes empezar esta partida.</p>
+                    <p>
+                      <a className="primaryLink" href="/">
+                        Crear otra sala
+                      </a>
+                    </p>
+                  </>
+                ) : (
+                  <div className="invite">
+                    <p>Invita a tus amigos con este código:</p>
+                    <div className="inviteCode">{room.id}</div>
+                    <div className="inviteBtns">
+                      <button
+                        className="primary"
+                        onClick={() => {
+                          navigator.clipboard?.writeText(link);
+                          setCopied(true);
+                          setTimeout(() => setCopied(false), 1500);
+                        }}
+                      >
+                        {copied ? "¡Copiado!" : "📋 Copiar enlace"}
+                      </button>
+                      <button onClick={() => navigator.clipboard?.writeText(room.id)}>Copiar código</button>
+                    </div>
+                    {room.isHost && you !== null && (
+                      <button className="primary inviteStart" disabled={seatedCount < 2} onClick={() => act({ action: "start" })}>
+                        ⚔ Empezar partida {seatedCount < 2 ? "(falta 1 jugador)" : `(${seatedCount} jugadores)`}
+                      </button>
+                    )}
+                    <p className="inviteHint">
+                      {you === null
+                        ? "Elige tu color en la lista de la derecha para sentarte."
+                        : room.isHost
+                          ? "Puedes empezar con 2, 3 o 4 jugadores."
+                          : "Espera a que el anfitrión empiece la partida."}
+                    </p>
+                  </div>
+                )}
+              </div>
+  );
 
   return (
     <main className="room" onPointerDown={unlockAudio}>
@@ -304,51 +360,31 @@ export default function RoomClient({ id }: { id: string }) {
             </div>
             )}
             </div>
-          ) : (
-            <div className="lobbyNote">
-              <p>Esperando jugadores ({seatedCount}/4).</p>
-              {you === null && seatedCount === 4 ? (
-                <>
-                  {/* Sala llena sin ti (p. ej. rellenada con bots de prueba): nadie de aquí puede empezarla. */}
-                  <p>La sala está llena y no tienes puesto, así que no puedes empezar esta partida.</p>
-                  <p>
-                    <a className="primaryLink" href="/">
-                      Crear otra sala
-                    </a>
-                  </p>
-                </>
-              ) : (
-                <div className="invite">
-                  <p>Invita a tus amigos con este código:</p>
-                  <div className="inviteCode">{room.id}</div>
-                  <div className="inviteBtns">
-                    <button
-                      className="primary"
-                      onClick={() => {
-                        navigator.clipboard?.writeText(link);
-                        setCopied(true);
-                        setTimeout(() => setCopied(false), 1500);
-                      }}
-                    >
-                      {copied ? "¡Copiado!" : "📋 Copiar enlace"}
-                    </button>
-                    <button onClick={() => navigator.clipboard?.writeText(room.id)}>Copiar código</button>
-                  </div>
-                  {room.isHost && you !== null && (
-                    <button className="primary inviteStart" disabled={seatedCount < 2} onClick={() => act({ action: "start" })}>
-                      ⚔ Empezar partida {seatedCount < 2 ? "(falta 1 jugador)" : `(${seatedCount} jugadores)`}
-                    </button>
-                  )}
-                  <p className="inviteHint">
-                    {you === null
-                      ? "Elige tu color en la lista de la derecha para sentarte."
-                      : room.isHost
-                        ? "Puedes empezar con 2, 3 o 4 jugadores."
-                        : "Espera a que el anfitrión empiece la partida."}
-                  </p>
-                </div>
-              )}
+          ) : use3D ? (
+            // Sala de espera sobre el tablero 3D: las piezas aparecen según se sientan los jugadores
+            <div className="boardCam lobby3d">
+              <Board3D
+                board={lobbyBoard}
+                lastMove={null}
+                turn={(you ?? 0) as Player}
+                view={view}
+                selected={null}
+                targets={[]}
+                checks={[]}
+                mine={you}
+                mode="fixed"
+                camCmd={camera.cmd}
+                intro={0}
+                shake={0}
+                burst={null}
+                event={null}
+                onSquare={() => {}}
+                onError={() => setUse3D(false)}
+              />
+              <div className="lobbyOverlay">{lobbyCard}</div>
             </div>
+          ) : (
+            lobbyCard
           )}
         </section>
 

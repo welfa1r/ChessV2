@@ -111,3 +111,31 @@
   80% { opacity: 1; }
   100% { opacity: 0; transform: translateY(-10px); }
 }
+
+/* Sala de espera sobre el tablero 3D */
+.lobby3d .lobbyOverlay {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  z-index: 4;
+  pointer-events: none;
+}
+.lobby3d .lobbyNote {
+  pointer-events: auto;
+  margin: 0;
+  padding: 18px 26px;
+  text-align: center;
+  background: rgba(14, 12, 24, 0.62);
+  border: 1px solid rgba(243, 215, 122, 0.4);
+  border-radius: 16px;
+  backdrop-filter: blur(6px);
+  box-shadow: 0 16px 50px rgba(0, 0, 0, 0.55);
+  animation: lobbyIn 0.6s ease both;
+}
+@keyframes lobbyIn {
+  from {
+    opacity: 0;
+    transform: translateY(14px) scale(0.96);
+  }
+}
