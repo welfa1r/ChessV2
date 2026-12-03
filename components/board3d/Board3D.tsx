@@ -26,7 +26,8 @@ import type { ViewMode } from "../useBoardCamera";
 
 export interface Board3DProps {
   board: Board;
-  lastMove: { from: Sq; to: Sq } | null;
+  // captureAt: casilla del peón capturado al paso (si no, la víctima está en "to").
+  lastMove: { from: Sq; to: Sq; captureAt?: Sq } | null;
   turn: Player;
   view: Player;
   selected: Sq | null;
@@ -378,19 +379,47 @@ export default function Board3D(props: Board3DProps) {
       const moved = lm && (!prevLm || prevLm.from.r !== lm.from.r || prevLm.from.c !== lm.from.c || prevLm.to.r !== lm.to.r || prevLm.to.c !== lm.to.c);
       if (moved && lm) {
         const fromK = lm.from.r * SIZE + lm.from.c, toK = lm.to.r * SIZE + lm.to.c;
+        // Captura al paso: la víctima no está en la casilla de destino sino en captureAt.
+        const cap = lm.captureAt ?? lm.to;
+        const capK = cap.r * SIZE + cap.c;
         const mover = pieces.get(fromK);
-        const victim = pieces.get(toK);
+        const victim = pieces.get(capK);
         const now = b[lm.to.r][lm.to.c];
         if (victim && victim !== mover) {
-          pieces.delete(toK);
+          pieces.delete(capK);
           // La víctima espera a su efecto (evento de captura); si no llega, se rompe sola.
-          pendingVictim.set(toK, victim);
+          pendingVictim.set(capK, victim);
           setTimeout(() => {
-            if (pendingVictim.get(toK) === victim) {
-              pendingVictim.delete(toK);
-              fx.later(0.28, () => shatter(victim, new THREE.Vector3(wx(lm.to.c), SQ_TOP, wz(lm.to.r)), 0.8));
+            if (pendingVictim.get(capK) === victim) {
+              pendingVictim.delete(capK);
+              fx.later(0.28, () => shatter(victim, new THREE.Vector3(wx(cap.c), SQ_TOP, wz(cap.r)), 0.8));
             }
           }, 150);
+        }
+        // Enroque: el rey salta dos casillas y la torre de esa esquina se desliza hasta la casilla que cruza.
+        if (mover?.t === "K" && (Math.abs(lm.from.r - lm.to.r) === 2 || Math.abs(lm.from.c - lm.to.c) === 2)) {
+          const mid = { r: (lm.from.r + lm.to.r) / 2, c: (lm.from.c + lm.to.c) / 2 };
+          const dr = Math.sign(lm.to.r - lm.from.r), dc = Math.sign(lm.to.c - lm.from.c);
+          // La torre está en la esquina, más allá del destino del rey, en la misma fila.
+          for (let i = 1; i <= 4; i++) {
+            const sq = { r: lm.to.r + dr * i, c: lm.to.c + dc * i };
+            if (sq.r < 0 || sq.c < 0 || sq.r >= SIZE || sq.c >= SIZE) break;
+            const k = sq.r * SIZE + sq.c;
+            const rook = pieces.get(k);
+            if (rook && rook.t === "R" && rook.o === mover.o && b[mid.r][mid.c]?.t === "R" && !b[sq.r][sq.c]) {
+              pieces.delete(k);
+              const sx = wx(sq.c), sz = wz(sq.r), ex = wx(mid.c), ez = wz(mid.r);
+              // Sale un poco después del rey y se desliza pegada al suelo, con un saltito.
+              fx.later(0.12, () =>
+                tween(0.42, (kk) => {
+                  const e = easeInOut(kk);
+                  rook.root.position.set(sx + (ex - sx) * e, SQ_TOP + Math.sin(Math.PI * e) * 0.25, sz + (ez - sz) * e);
+                }),
+              );
+              next.set(mid.r * SIZE + mid.c, rook);
+              break;
+            }
+          }
         }
         if (mover && now) {
           pieces.delete(fromK);

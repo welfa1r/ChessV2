@@ -110,7 +110,7 @@ export function useGameFx(room: PublicRoom | null): GameFx & { inject: FxInject 
             victim: victim.t,
             by: mover.o,
             victimOwner: victim.o,
-            at: lm.to,
+            at: captureAt, // en la captura al paso, la víctima está detrás de la casilla de destino
             color: PLAYER_COLORS[mover.o],
           };
         next.shake = k;
