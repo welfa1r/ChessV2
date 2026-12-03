@@ -1,0 +1,147 @@
+/* Escena del tablero en cruz para la intro del menú (ver BoardIntro.tsx). */
+
+.boardIntro {
+  --tilt: 52deg;
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  perspective: 1400px;
+  pointer-events: none;
+  transition: opacity 1s ease, filter 1s ease;
+}
+
+.biBoard {
+  display: grid;
+  grid-template-columns: repeat(14, 1fr);
+  width: min(92vmin, 760px);
+  aspect-ratio: 1;
+  transform: translateY(6vh) rotateX(var(--tilt));
+  transform-style: preserve-3d;
+}
+
+.biSq {
+  position: relative;
+  transform-style: preserve-3d;
+  box-shadow: inset 0 0 0 0.5px rgba(239, 228, 203, 0.06);
+}
+
+.biSq.lt {
+  background: #2b3550;
+}
+
+.biSq.dk {
+  background: #1b2238;
+}
+
+.biPiece {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  font-size: min(5.2vmin, 44px);
+  line-height: 1;
+  transform-origin: 50% 85%;
+  transform: rotateX(calc(var(--tilt) * -1));
+  text-shadow: 0 0 2px #000, 0 2px 0 rgba(0, 0, 0, 0.6), 0 0 14px currentColor;
+}
+
+/* Sprites renderizados en Blender: más anchos que la casilla y apoyados en ella. */
+.biPiece img {
+  width: 170%;
+  max-width: none;
+  margin-bottom: -8%;
+  user-select: none;
+  filter: drop-shadow(0 0 5px currentColor) drop-shadow(0 4px 3px rgba(0, 0, 0, 0.65));
+}
+
+.biThrone {
+  background: #b8913f;
+  box-shadow: 0 0 40px 6px rgba(243, 201, 105, 0.55);
+}
+
+/* Antes de entrar: tablero vacío y apagado. */
+.bi-gate {
+  opacity: 0.3;
+  filter: blur(1px);
+}
+
+.bi-gate .biPiece {
+  opacity: 0;
+}
+
+.bi-gate .biThrone {
+  background: #2b3550;
+  box-shadow: none;
+}
+
+/* Intro: el tablero se alza, los ejércitos llegan y el trono se enciende. */
+.bi-intro .biBoard {
+  animation: biRise 1.2s cubic-bezier(0.2, 0.7, 0.2, 1) both;
+}
+
+.bi-intro .biPiece {
+  animation: biArrive 0.6s cubic-bezier(0.3, 1.5, 0.5, 1) both;
+  animation-delay: calc(0.45s + var(--army) * 0.5s + var(--n) * 22ms);
+}
+
+.bi-intro .biThrone {
+  animation: biIgnite 1.4s ease 2.7s both;
+}
+
+/* Menú: el tablero queda quieto y tenue detrás del panel. */
+.bi-menu {
+  opacity: 0.32;
+  filter: blur(1.5px) saturate(0.8);
+}
+
+@keyframes biRise {
+  from {
+    transform: translateY(16vh) rotateX(68deg) scale(0.9);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(6vh) rotateX(var(--tilt)) scale(1);
+  }
+}
+
+@keyframes biArrive {
+  from {
+    opacity: 0;
+    transform: rotateX(calc(var(--tilt) * -1)) translateY(-260%) scale(1.4);
+  }
+  70% {
+    opacity: 1;
+  }
+  to {
+    opacity: 1;
+    transform: rotateX(calc(var(--tilt) * -1)) translateY(0) scale(1);
+  }
+}
+
+@keyframes biIgnite {
+  0% {
+    background: #2b3550;
+    box-shadow: 0 0 0 0 transparent;
+  }
+  40% {
+    background: #fff1c4;
+    box-shadow: 0 0 60px 20px rgba(243, 201, 105, 0.9);
+  }
+  100% {
+    background: #b8913f;
+    box-shadow: 0 0 40px 6px rgba(243, 201, 105, 0.55);
+  }
+}
+
+/* Con movimiento reducido no hay coreografía: se muestra el tablero final. */
+@media (prefers-reduced-motion: reduce) {
+  .bi-intro .biBoard,
+  .bi-intro .biPiece,
+  .bi-intro .biThrone {
+    animation: none;
+  }
+}

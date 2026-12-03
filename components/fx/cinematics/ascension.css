@@ -1,0 +1,134 @@
+/* Ascensión (ver Ascension.tsx). Tiempos en segundos desde el inicio. */
+
+/* 0,00–0,25 aparece el peón · 0,30–1,10 tiembla y se carga · 1,15 se disuelve en luz */
+.ascPawn {
+  animation: ascPawnIn 0.25s ease-out both, ascPawnCharge 0.85s ease-in 0.3s both, ascPawnOut 0.18s ease-in 1.12s forwards;
+}
+
+/* 0,20–1,10 los rayos convergen hacia el peón (la tira al revés) */
+.ascCharge {
+  opacity: 0.85;
+  animation: vfxPlay 0.9s steps(16, jump-none) 0.2s reverse both;
+}
+
+/* Chispas que vuelan hacia el centro */
+.ascSpark {
+  position: absolute;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #fff;
+  box-shadow: 0 0 10px 3px var(--c);
+  opacity: 0;
+  animation: ascSpark 0.7s ease-in both;
+  animation-delay: calc(0.25s + var(--i) * 0.045s);
+}
+
+/* 1,05–1,95 columna de luz que sube desde la casilla */
+.ascColumn {
+  position: absolute;
+  bottom: 14%;
+  width: 34%;
+  height: 260%;
+  transform-origin: 50% 100%;
+  border-radius: 50% 50% 0 0 / 12% 12% 0 0;
+  background: linear-gradient(0deg, #fff 0%, color-mix(in srgb, var(--c) 55%, #fff) 30%, color-mix(in srgb, var(--c) 70%, transparent) 70%, transparent 100%);
+  filter: blur(3px);
+  mix-blend-mode: screen;
+  opacity: 0;
+  animation: ascColumn 0.9s cubic-bezier(0.2, 0.9, 0.3, 1) 1.05s both;
+}
+
+/* 1,20 aparece la Dama grande y se asienta; aura que respira; 3,0 se va */
+.ascQueen {
+  opacity: 0;
+  animation: ascQueenIn 0.7s cubic-bezier(0.2, 1.4, 0.4, 1) 1.2s both, ascAura 1.2s ease-in-out 1.9s 1 none,
+    ascQueenOut 0.35s ease-in 3s forwards;
+}
+
+/* 1,30 onda en el suelo con el anillo de Blender */
+.ascRing {
+  position: absolute;
+  width: 230%;
+  aspect-ratio: 1;
+  top: 86%;
+  translate: 0 -50%;
+  scale: 1 0.42;
+  background: url("/fx/ring-sheet.webp") 0 0 / 1800% 100% no-repeat;
+  mix-blend-mode: screen;
+  visibility: hidden;
+  animation: ascRing 0.6s steps(18, jump-none) 1.3s forwards;
+}
+
+/* 1,25 rayos blancos hacia fuera, con halo del color del jugador */
+.ascBurst {
+  --tint: #fff;
+  filter: drop-shadow(0 0 6px var(--c));
+  animation: vfxPlay 0.55s steps(16, jump-none) 1.25s both;
+}
+
+.ascFlash {
+  animation: vfxFlash 0.5s ease-out 1.15s both;
+}
+
+/* Temblor en el estallido */
+.ascStage {
+  animation: vfxShake 0.4s linear 1.22s both;
+}
+
+.ascText {
+  animation: vfxText 1.6s ease 1.7s both;
+}
+
+@keyframes ascPawnIn {
+  from { opacity: 0; transform: scale(0.6) translateY(10%); }
+  to { opacity: 1; transform: none; }
+}
+
+@keyframes ascPawnCharge {
+  0% { filter: drop-shadow(0 0 0 var(--c)) brightness(1); translate: 0 0; }
+  20% { translate: -2px 0; }
+  40% { translate: 2px -1px; }
+  60% { translate: -3px 1px; }
+  80% { translate: 3px 0; }
+  100% { filter: drop-shadow(0 0 24px var(--c)) brightness(2.2); translate: 0 -4px; }
+}
+
+@keyframes ascPawnOut {
+  to { opacity: 0; transform: scale(0.7, 1.3); filter: brightness(4) blur(3px); }
+}
+
+@keyframes ascSpark {
+  0% { opacity: 0; transform: rotate(var(--a)) translateX(min(30vmin, 230px)) scale(1.4); }
+  20% { opacity: 1; }
+  100% { opacity: 0; transform: rotate(var(--a)) translateX(0) scale(0.3); }
+}
+
+@keyframes ascColumn {
+  0% { opacity: 0; transform: scaleX(0.2) scaleY(0); }
+  18% { opacity: 1; transform: scaleX(1) scaleY(1); }
+  55% { opacity: 0.9; transform: scaleX(0.8) scaleY(1); }
+  100% { opacity: 0; transform: scaleX(0.1) scaleY(1.05); }
+}
+
+@keyframes ascQueenIn {
+  0% { opacity: 0; transform: scale(1.7) translateY(-8%); filter: brightness(3) drop-shadow(0 0 30px var(--c)); }
+  45% { opacity: 1; transform: scale(0.94, 0.9); }
+  70% { transform: scale(1.03); }
+  100% { opacity: 1; transform: none; filter: brightness(1) drop-shadow(0 0 18px var(--c)); }
+}
+
+@keyframes ascAura {
+  0%, 100% { filter: drop-shadow(0 0 18px var(--c)); }
+  50% { filter: drop-shadow(0 0 34px var(--c)) brightness(1.2); }
+}
+
+@keyframes ascQueenOut {
+  from { opacity: 1; }
+  to { opacity: 0; transform: scale(1.12); filter: brightness(2) blur(4px); }
+}
+
+@keyframes ascRing {
+  0% { visibility: visible; background-position: 0% 0; }
+  100% { visibility: visible; background-position: 100% 0; }
+}
