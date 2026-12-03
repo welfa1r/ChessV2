@@ -16,7 +16,7 @@ import { EffectComposer } from "three/examples/jsm/postprocessing/EffectComposer
 import { RenderPass } from "three/examples/jsm/postprocessing/RenderPass.js";
 import { UnrealBloomPass } from "three/examples/jsm/postprocessing/UnrealBloomPass.js";
 import { OutputPass } from "three/examples/jsm/postprocessing/OutputPass.js";
-import { PLAYER_COLORS, PLAYER_NAMES, SIZE, onBoard, type Board, type Player, type Sq } from "@/lib/chess4";
+import { PLAYER_COLORS, PLAYER_NAMES, SIZE, isAttacked, onBoard, type Board, type Player, type Sq } from "@/lib/chess4";
 import type { BurstFx } from "../fx/useGameFx";
 import type { CinematicEvent } from "../fx/cinematics/types";
 import { Fx3D } from "./fx3d";
@@ -869,6 +869,64 @@ export default function Board3D(props: Board3DProps) {
 
     // Círculo rojo bajo cada rey en jaque, mientras dure.
     const checkRings = new Map<number, VfxHandle>();
+    // Quién da jaque: para cada rey amenazado, las piezas enemigas que lo atacan.
+    // Para aislar una pieza, las demás de su ejército pasan a ser del rey (siguen tapando, pero no atacan).
+    function checkers(b: Board, king: Sq): Sq[] {
+      const kp = b[king.r][king.c];
+      if (!kp) return [];
+      const out: Sq[] = [];
+      for (let r = 0; r < SIZE; r++)
+        for (let c = 0; c < SIZE; c++) {
+          const x = b[r][c];
+          if (!x || x.o === kp.o) continue;
+          const iso = b.map((row, rr) => row.map((q, cc) => (q && q.o === x.o && (rr !== r || cc !== c) ? { ...q, o: kp.o } : q)));
+          if (isAttacked(iso, king, [x.o])) out.push({ r, c });
+        }
+      return out;
+    }
+    // Rayo rojo de la pieza que da jaque al rey, y un anillo bajo ella.
+    type CheckLink = { beam: THREE.Mesh; ring: VfxHandle | null; from: THREE.Vector3; to: THREE.Vector3 };
+    let checkLinks: CheckLink[] = [];
+    let checkKey = "";
+    const beamGeo = new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2).translate(0.5, 0, 0);
+    function clearCheckLinks() {
+      for (const l of checkLinks) {
+        scene.remove(l.beam);
+        (l.beam.material as THREE.Material).dispose();
+        stopVfx(l.ring, 0.2);
+      }
+      checkLinks = [];
+    }
+    function updateCheckLinks(b: Board, checks: Sq[], time: number) {
+      const key = checks.length ? checks.map((k) => `${k.r},${k.c}`).join("|") + ":" + b.map((row) => row.map((q) => (q ? q.o + q.t : ".")).join("")).join("") : "";
+      if (key !== checkKey) {
+        checkKey = key;
+        clearCheckLinks();
+        for (const k of checks)
+          for (const a of checkers(b, k)) {
+            const col = new THREE.Color(0xff3030);
+            const from = new THREE.Vector3(wx(a.c), SQ_TOP + 0.06, wz(a.r)), to = new THREE.Vector3(wx(k.c), SQ_TOP + 0.06, wz(k.r));
+            const beam = new THREE.Mesh(beamGeo, new THREE.MeshBasicMaterial({ color: col, transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false }));
+            const d = to.clone().sub(from);
+            beam.position.copy(from);
+            beam.rotation.y = -Math.atan2(d.z, d.x);
+            beam.scale.set(d.length(), 1, 0.22);
+            scene.add(beam);
+            const ring = vfx.ready("ring")
+              ? playVfx("ring", { at: from.clone().setY(SQ_TOP + 0.02), scale: 0.2, loop: true, additive: true, intensity: 1.1, tint: col, tintAmount: 0.6 })
+              : null;
+            checkLinks.push({ beam, ring, from, to });
+          }
+      }
+      for (const l of checkLinks) {
+        // si el anillo aún no había cargado al dar el jaque, lo ponemos ahora
+        if (!l.ring && vfx.ready("ring"))
+          l.ring = playVfx("ring", { at: l.from.clone().setY(SQ_TOP + 0.02), scale: 0.2, loop: true, additive: true, intensity: 1.1, tint: new THREE.Color(0xff3030), tintAmount: 0.6 });
+        (l.beam.material as THREE.MeshBasicMaterial).opacity = 0.6 + Math.sin(time * 7) * 0.3;
+        if (l.ring) l.ring.glow = 1 + Math.sin(time * 7) * 0.35;
+      }
+    }
+
     function updateCheckRings(checks: Sq[], time: number) {
       const want = new Set(checks.map((k) => k.r * SIZE + k.c));
       for (const [k, h] of checkRings) if (!want.has(k)) { checkRings.delete(k); stopVfx(h); }
@@ -1177,6 +1235,7 @@ export default function Board3D(props: Board3DProps) {
       placeMarkers(time);
       updateTomes(dt, time, p.turn);
       updateCheckRings(p.checks, time);
+      updateCheckLinks(p.board, p.checks, time);
       updateSelection(p.selected, p.turn);
       if (p.attract) {
         pieceLayer.visible = p.attract !== "gate";
