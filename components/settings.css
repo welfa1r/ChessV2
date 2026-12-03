@@ -1,0 +1,155 @@
+.settingsBtn {
+  width: 40px;
+  height: 40px;
+  padding: 0;
+  border-radius: 50%;
+  font-size: 20px;
+  line-height: 1;
+  background: rgba(20, 20, 35, 0.6);
+  backdrop-filter: blur(6px);
+  border: 1px solid rgba(232, 220, 192, 0.3);
+  color: #f3d77a;
+  transition: transform 0.3s ease;
+}
+.settingsBtn:hover {
+  transform: rotate(60deg);
+}
+
+.settingsBack {
+  position: fixed;
+  inset: 0;
+  z-index: 50;
+  display: grid;
+  place-items: center;
+  padding: 16px;
+  background: rgba(4, 4, 10, 0.65);
+  backdrop-filter: blur(4px);
+  animation: fadeIn 0.2s ease both;
+}
+
+.settingsCard {
+  width: min(480px, 100%);
+  max-height: calc(100vh - 32px);
+  overflow-y: auto;
+  background: linear-gradient(180deg, rgba(28, 24, 44, 0.97), rgba(14, 12, 24, 0.97));
+  border: 1px solid #f3d77a55;
+  border-radius: 16px;
+  padding: 18px 22px 16px;
+  color: #e8dcc0;
+  box-shadow: 0 20px 60px rgba(0, 0, 0, 0.6), 0 0 0 4px rgba(243, 215, 122, 0.08);
+  animation: popIn 0.25s cubic-bezier(0.2, 1.4, 0.4, 1) both;
+}
+.settingsCard header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.settingsCard h2 {
+  margin: 0;
+  font-family: var(--font-epic), Georgia, serif;
+  letter-spacing: 0.08em;
+  color: #f3d77a;
+}
+.settingsCard h3 {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin: 18px 0 10px;
+  font-size: 13px;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: #b9ae94;
+}
+.settingsClose {
+  background: transparent;
+  border: none;
+  color: #b9ae94;
+  font-size: 18px;
+}
+
+.qualityRow {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 8px;
+}
+@media (max-width: 460px) {
+  .qualityRow {
+    grid-template-columns: repeat(2, 1fr);
+  }
+}
+.qualityRow button {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 10px 8px;
+  text-align: center;
+  background: rgba(40, 36, 64, 0.7);
+  border: 1px solid #4a4670;
+  border-radius: 10px;
+  color: #e8dcc0;
+}
+.qualityRow button small {
+  font-size: 10.5px;
+  line-height: 1.25;
+  color: #9a93b8;
+}
+.qualityRow button.on {
+  border-color: #f3d77a;
+  background: linear-gradient(180deg, rgba(243, 215, 122, 0.25), rgba(168, 116, 28, 0.2));
+  box-shadow: 0 0 14px rgba(243, 215, 122, 0.3);
+}
+
+.volRow {
+  display: grid;
+  grid-template-columns: 110px 1fr 34px;
+  align-items: center;
+  gap: 10px;
+  margin: 8px 0;
+  font-size: 14px;
+}
+.volRow.dim {
+  opacity: 0.4;
+}
+.volRow input[type="range"] {
+  width: 100%;
+  accent-color: #f3d77a;
+  padding: 0;
+  border: none;
+  background: none;
+}
+.volRow output {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  color: #b9ae94;
+}
+.muteToggle {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  text-transform: none;
+  letter-spacing: 0;
+  font-size: 13px;
+  color: #e8dcc0;
+  cursor: pointer;
+}
+.muteToggle input {
+  accent-color: #f3d77a;
+}
+.settingsNote {
+  margin: 14px 0 0;
+  font-size: 12px;
+  color: #7d7696;
+  text-align: center;
+}
+
+@keyframes popIn {
+  from {
+    opacity: 0;
+    transform: scale(0.92) translateY(10px);
+  }
+}
+@keyframes fadeIn {
+  from {
+    opacity: 0;
+  }
+}

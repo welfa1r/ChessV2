@@ -16,17 +16,20 @@ import { EffectComposer } from "three/examples/jsm/postprocessing/EffectComposer
 import { RenderPass } from "three/examples/jsm/postprocessing/RenderPass.js";
 import { UnrealBloomPass } from "three/examples/jsm/postprocessing/UnrealBloomPass.js";
 import { OutputPass } from "three/examples/jsm/postprocessing/OutputPass.js";
-import { PLAYER_COLORS, PLAYER_NAMES, SIZE, onBoard, type Board, type Player, type Sq } from "@/lib/chess4";
+import { PLAYER_COLORS, PLAYER_NAMES, SIZE, isAttacked, onBoard, type Board, type Player, type Sq } from "@/lib/chess4";
 import type { BurstFx } from "../fx/useGameFx";
 import type { CinematicEvent } from "../fx/cinematics/types";
 import { Fx3D } from "./fx3d";
-import { GpuParticles, Shards, radialTexture } from "./cine3d";
+import { GpuParticles, Shards, radialTexture, particleScale } from "./cine3d";
+import { QUALITY, getSettings, onSettings, type Quality } from "../settings";
+import { playPromotion } from "./promotion3d";
 import { VfxLib, type VfxHandle, type VfxName, type VfxOpts } from "./vfxModels";
 import type { ViewMode } from "../useBoardCamera";
 
 export interface Board3DProps {
   board: Board;
-  lastMove: { from: Sq; to: Sq } | null;
+  // captureAt: casilla del peón capturado al paso (si no, la víctima está en "to").
+  lastMove: { from: Sq; to: Sq; captureAt?: Sq } | null;
   turn: Player;
   view: Player;
   selected: Sq | null;
@@ -36,6 +39,8 @@ export interface Board3DProps {
   mode: ViewMode;
   camCmd: { key: number; kind: "turn" | "reset"; deg?: number } | null;
   intro: number;
+  // Portada del juego: sin piezas antes de entrar, los ejércitos caen por turnos y la cámara gira despacio.
+  attract?: "gate" | "intro" | "menu";
   shake: number;
   burst: BurstFx | null;
   event: (CinematicEvent & { key: number; color: string }) | null;
@@ -54,6 +59,8 @@ const reduced = () => typeof window !== "undefined" && window.matchMedia?.("(pre
 
 // Hacia dónde está el lado de cada jugador (rojo abajo = +z, luego giro horario).
 const HOME_ANGLE = [0, -Math.PI / 2, Math.PI, Math.PI / 2];
+// Giro de cada pieza para que mire al centro. El caballo del modelo viene mirando al revés que el resto.
+const facing = (o: Player, t: string) => HOME_ANGLE[o] + (t === "N" ? 0 : Math.PI);
 
 type Tween = { t: number; dur: number; step: (k: number) => void; done?: () => void; real?: boolean };
 interface PieceObj {
@@ -160,6 +167,25 @@ export default function Board3D(props: Board3DProps) {
     composer.addPass(new RenderPass(scene, camera));
     const bloom = new UnrealBloomPass(new THREE.Vector2(512, 512), 0.5, 0.55, 0.85);
     composer.addPass(bloom);
+    // Calidad (Ajustes): resolución, sombras, bloom y cantidad de partículas. Se aplica al momento.
+    const applyQuality = (q: Quality) => {
+      const Q = QUALITY[q];
+      const pr = Math.min(window.devicePixelRatio, Q.pixelRatio);
+      renderer.setPixelRatio(pr);
+      composer.setPixelRatio(pr);
+      if (host.clientWidth && host.clientHeight) composer.setSize(host.clientWidth, host.clientHeight);
+      if (renderer.shadowMap.enabled !== Q.shadows) {
+        renderer.shadowMap.enabled = Q.shadows;
+        scene.traverse((o) => {
+          const m = (o as THREE.Mesh).material as THREE.Material | THREE.Material[] | undefined;
+          if (m) (Array.isArray(m) ? m : [m]).forEach((mm) => (mm.needsUpdate = true));
+        });
+      }
+      bloom.enabled = Q.bloom;
+      particleScale.v = Q.particles;
+    };
+    applyQuality(getSettings().quality);
+    const offSettings = onSettings((st) => applyQuality(st.quality));
     composer.addPass(new OutputPass());
     let bloomKick = 0;
     let timeScale = 1, timeTarget = 1, timeRamp = 0;
@@ -188,7 +214,19 @@ export default function Board3D(props: Board3DProps) {
     });
 
     // ---------- Tablero ----------
-    const frameMat = new THREE.MeshPhysicalMaterial({ color: 0x2b170d, roughness: 0.45, clearcoat: 0.9, clearcoatRoughness: 0.12 });
+    // Texturas horneadas en Blender (scripts/blender/bake_board_textures.py)
+    const texLoader = new THREE.TextureLoader();
+    const boardTex = (name: string, srgb = true, onLoad?: (t: THREE.Texture) => void) => {
+      const t = texLoader.load(`/textures/board/${name}.webp`, onLoad);
+      if (srgb) t.colorSpace = THREE.SRGBColorSpace;
+      t.anisotropy = 8;
+      return t;
+    };
+    const woodTex = boardTex("wood_frame");
+    woodTex.wrapS = woodTex.wrapT = THREE.RepeatWrapping;
+    woodTex.repeat.set(1 / 15.5, 1 / 15.5);
+    woodTex.offset.set(0.5, 0.5);
+    const frameMat = new THREE.MeshPhysicalMaterial({ color: 0xc8a890, map: woodTex, roughness: 0.42, clearcoat: 0.9, clearcoatRoughness: 0.1 });
     const frameGeo = new THREE.ExtrudeGeometry(crossShape(0.55), { depth: 0.9, bevelEnabled: true, bevelThickness: 0.12, bevelSize: 0.12, bevelSegments: 3, curveSegments: 1 });
     frameGeo.rotateX(-Math.PI / 2);
     frameGeo.translate(0, -0.9 - 0.12, 0); // la parte de arriba (con bisel) queda en y=0
@@ -226,16 +264,91 @@ export default function Board3D(props: Board3DProps) {
     }
     scene.add(glow);
 
+    // Filigrana dorada en los costados del marco: brilla con el color del turno
+    const filiTex = boardTex("filigree", false);
+    filiTex.wrapS = THREE.RepeatWrapping;
+    const filiMat = new THREE.MeshBasicMaterial({ color: 0xffd98a, alphaMap: filiTex, transparent: true, depthWrite: false, toneMapped: false, side: THREE.DoubleSide });
+    {
+      const sh = crossShape(0.67);
+      const pts = sh.getPoints();
+      const inside = (x: number, y: number) => {
+        let inn = false;
+        for (let i = 0, j = pts.length - 1; i < pts.length; j = i++) {
+          const a = pts[i], b = pts[j];
+          if (a.y > y !== b.y > y && x < ((b.x - a.x) * (y - a.y)) / (b.y - a.y) + a.x) inn = !inn;
+        }
+        return inn;
+      };
+      for (let i = 0; i < pts.length; i++) {
+        const a = pts[i], b = pts[(i + 1) % pts.length];
+        const len = a.distanceTo(b);
+        const t = filiTex.clone();
+        t.repeat.set(len / 4, 1);
+        t.needsUpdate = true;
+        const m = filiMat.clone();
+        m.alphaMap = t;
+        const band = new THREE.Mesh(new THREE.PlaneGeometry(len, 0.5), m);
+        const mx = (a.x + b.x) / 2, my = (a.y + b.y) / 2;
+        // normal hacia fuera del marco
+        let nx = -(b.y - a.y) / len, ny = (b.x - a.x) / len;
+        if (inside(mx + nx * 0.1, my + ny * 0.1)) { nx = -nx; ny = -ny; }
+        band.position.set(mx + nx * 0.012, -0.5, -(my + ny * 0.012));
+        band.rotation.y = Math.atan2(nx, -ny);
+        glow.add(band);
+      }
+    }
+
+    // Sello rúnico del trono (centro del tablero): gira despacio y se tiñe con el color del turno
+    const sigilMat = new THREE.MeshBasicMaterial({ color: 0xffffff, alphaMap: boardTex("sigil", false), transparent: true, opacity: 0.32, depthWrite: false, blending: THREE.AdditiveBlending, toneMapped: false });
+    const sigil = new THREE.Mesh(new THREE.PlaneGeometry(7.6, 7.6).rotateX(-Math.PI / 2), sigilMat);
+    sigil.position.y = SQ_TOP + 0.006;
+    sigil.renderOrder = 2;
+    scene.add(sigil);
+    let sigilKick = 0;
+
     // Casillas en relieve (instanciadas)
     const cells: Sq[] = [];
     for (let r = 0; r < SIZE; r++) for (let c = 0; c < SIZE; c++) if (onBoard(r, c)) cells.push({ r, c });
     const cellIndex = new Map(cells.map((s, i) => [s.r * SIZE + s.c, i]));
     const cellGeo = new THREE.BoxGeometry(0.97, 0.16, 0.97);
     cellGeo.translate(0, SQ_TOP - 0.08, 0);
-    const cellMat = new THREE.MeshPhysicalMaterial({ roughness: 0.3, clearcoat: 0.8, clearcoatRoughness: 0.08 });
+    const cellMat = new THREE.MeshPhysicalMaterial({ roughness: 0.22, clearcoat: 1, clearcoatRoughness: 0.06 });
     const cellMesh = new THREE.InstancedMesh(cellGeo, cellMat, cells.length);
     cellMesh.receiveShadow = true;
     const LIGHT = new THREE.Color(0xd8c6a0), DARK = new THREE.Color(0x5a3320);
+    // Mármol claro/oscuro horneado en Blender. Cada textura cubre el tablero entero (cada casilla tiene su veta).
+    // El color por instancia (selección, jaque, onda...) se aplica como tinte relativo al color base.
+    {
+      const parity = new Float32Array(cells.map((s) => ((s.r + s.c) % 2 ? 1 : 0)));
+      cellGeo.setAttribute("aDark", new THREE.InstancedBufferAttribute(parity, 1));
+      const uniforms = {
+        uMarbleL: { value: boardTex("marble_light") },
+        uMarbleD: { value: boardTex("marble_dark") },
+        uBaseL: { value: LIGHT.clone() },
+        uBaseD: { value: DARK.clone() },
+      };
+      cellMat.onBeforeCompile = (sh) => {
+        Object.assign(sh.uniforms, uniforms);
+        sh.vertexShader = sh.vertexShader
+          .replace("#include <common>", "#include <common>\nattribute float aDark; varying float vDark; varying vec2 vBoardUV;")
+          .replace(
+            "#include <begin_vertex>",
+            "#include <begin_vertex>\nvDark = aDark;\nvec4 bwp = modelMatrix * instanceMatrix * vec4(position, 1.0);\nvBoardUV = (bwp.xz + 7.0) / 14.0;",
+          );
+        sh.fragmentShader = sh.fragmentShader
+          .replace("#include <common>", "#include <common>\nuniform sampler2D uMarbleL; uniform sampler2D uMarbleD; uniform vec3 uBaseL; uniform vec3 uBaseD; varying float vDark; varying vec2 vBoardUV;")
+          .replace(
+            "#include <color_fragment>",
+            `vec3 marble = mix(texture2D(uMarbleL, vBoardUV).rgb, texture2D(uMarbleD, vBoardUV).rgb, vDark);
+            #if defined( USE_INSTANCING_COLOR ) || defined( USE_COLOR )
+              vec3 baseC = mix(uBaseL, uBaseD, vDark);
+              diffuseColor.rgb *= marble * mix(vec3(0.66, 0.6, 0.52), vec3(0.72, 0.66, 0.62), vDark) * (vColor.rgb / max(baseC, vec3(0.02)));
+            #else
+              diffuseColor.rgb *= marble;
+            #endif`,
+          );
+      };
+    }
     const m4 = new THREE.Matrix4();
     cells.forEach((s, i) => {
       m4.makeTranslation(wx(s.c), 0, wz(s.r));
@@ -320,7 +433,7 @@ export default function Board3D(props: Board3DProps) {
         });
         m.scale.setScalar(PIECE_SCALE);
         // Cada ejército mira hacia el centro del tablero
-        m.rotation.y = HOME_ANGLE[o] + Math.PI;
+        m.rotation.y = facing(o, t);
         root.add(m);
       }
       root.userData = { o, t };
@@ -378,22 +491,51 @@ export default function Board3D(props: Board3DProps) {
       const moved = lm && (!prevLm || prevLm.from.r !== lm.from.r || prevLm.from.c !== lm.from.c || prevLm.to.r !== lm.to.r || prevLm.to.c !== lm.to.c);
       if (moved && lm) {
         const fromK = lm.from.r * SIZE + lm.from.c, toK = lm.to.r * SIZE + lm.to.c;
+        // Captura al paso: la víctima no está en la casilla de destino sino en captureAt.
+        const cap = lm.captureAt ?? lm.to;
+        const capK = cap.r * SIZE + cap.c;
         const mover = pieces.get(fromK);
-        const victim = pieces.get(toK);
+        const victim = pieces.get(capK);
         const now = b[lm.to.r][lm.to.c];
         if (victim && victim !== mover) {
-          pieces.delete(toK);
+          pieces.delete(capK);
           // La víctima espera a su efecto (evento de captura); si no llega, se rompe sola.
-          pendingVictim.set(toK, victim);
+          pendingVictim.set(capK, victim);
           setTimeout(() => {
-            if (pendingVictim.get(toK) === victim) {
-              pendingVictim.delete(toK);
-              fx.later(0.28, () => shatter(victim, new THREE.Vector3(wx(lm.to.c), SQ_TOP, wz(lm.to.r)), 0.8));
+            if (pendingVictim.get(capK) === victim) {
+              pendingVictim.delete(capK);
+              fx.later(0.28, () => shatter(victim, new THREE.Vector3(wx(cap.c), SQ_TOP, wz(cap.r)), 0.8));
             }
           }, 150);
         }
+        // Enroque: el rey salta dos casillas y la torre de esa esquina se desliza hasta la casilla que cruza.
+        if (mover?.t === "K" && (Math.abs(lm.from.r - lm.to.r) === 2 || Math.abs(lm.from.c - lm.to.c) === 2)) {
+          const mid = { r: (lm.from.r + lm.to.r) / 2, c: (lm.from.c + lm.to.c) / 2 };
+          const dr = Math.sign(lm.to.r - lm.from.r), dc = Math.sign(lm.to.c - lm.from.c);
+          // La torre está en la esquina, más allá del destino del rey, en la misma fila.
+          for (let i = 1; i <= 4; i++) {
+            const sq = { r: lm.to.r + dr * i, c: lm.to.c + dc * i };
+            if (sq.r < 0 || sq.c < 0 || sq.r >= SIZE || sq.c >= SIZE) break;
+            const k = sq.r * SIZE + sq.c;
+            const rook = pieces.get(k);
+            if (rook && rook.t === "R" && rook.o === mover.o && b[mid.r][mid.c]?.t === "R" && !b[sq.r][sq.c]) {
+              pieces.delete(k);
+              const sx = wx(sq.c), sz = wz(sq.r), ex = wx(mid.c), ez = wz(mid.r);
+              // Sale un poco después del rey y se desliza pegada al suelo, con un saltito.
+              fx.later(0.12, () =>
+                tween(0.42, (kk) => {
+                  const e = easeInOut(kk);
+                  rook.root.position.set(sx + (ex - sx) * e, SQ_TOP + Math.sin(Math.PI * e) * 0.25, sz + (ez - sz) * e);
+                }),
+              );
+              next.set(mid.r * SIZE + mid.c, rook);
+              break;
+            }
+          }
+        }
         if (mover && now) {
           pieces.delete(fromK);
+          fx.later(0.3, () => addRipple(wx(lm.to.c), wz(lm.to.r), PLAYER_COLORS[mover.o]));
           let obj = mover;
           const sx = wx(lm.from.c), sz = wz(lm.from.r), ex = wx(lm.to.c), ez = wz(lm.to.r);
           const dist = Math.hypot(ex - sx, ez - sz);
@@ -419,7 +561,11 @@ export default function Board3D(props: Board3DProps) {
               const key = lm.to.r * SIZE + lm.to.c;
               if (pieces.get(key) === obj) pieces.set(key, np);
               obj = np;
-              tween(0.5, (k) => np.root.scale.setScalar(easeOutBack(k)));
+              // Si hay coronación en curso, la pieza nace dentro de su animación (promotion3d.ts)
+              if (promoPending.has(key)) {
+                promoPending.delete(key);
+                promoStart(key, np.root);
+              } else tween(0.5, (k) => np.root.scale.setScalar(easeOutBack(k)));
             }
           });
           next.set(toK, obj);
@@ -470,6 +616,8 @@ export default function Board3D(props: Board3DProps) {
     // ---------- Esquirlas pre-fracturadas en Blender (scripts/blender/fracture_pieces.py) ----------
     const shardTpl = new Map<string, { obj: THREE.Object3D; center: THREE.Vector3 }[]>();
     const pendingVictim = new Map<number, PieceObj>();
+    const promoPending = new Set<number>();
+    let promoStart: (key: number, root: THREE.Object3D) => void = () => {};
     const innerMat = (hex: string) =>
       new THREE.MeshStandardMaterial({ color: 0x220a04, emissive: new THREE.Color(hex).lerp(new THREE.Color(0xffd9a0), 0.45), emissiveIntensity: 6, roughness: 0.6, transparent: true });
 
@@ -482,7 +630,7 @@ export default function Board3D(props: Board3DProps) {
       const body = new THREE.MeshPhysicalMaterial({ color: col, roughness: 0.32, clearcoat: 1, clearcoatRoughness: 0.05, emissive: col, emissiveIntensity: 1.2, transparent: true });
       const base = new THREE.MeshPhysicalMaterial({ color: 0x17121c, metalness: 0.7, roughness: 0.28, clearcoat: 1, transparent: true, emissive: col, emissiveIntensity: 0.6 });
       const inner = innerMat(PLAYER_COLORS[obj.o]);
-      const rot = new THREE.Euler(0, HOME_ANGLE[obj.o] + Math.PI, 0);
+      const rot = new THREE.Euler(0, facing(obj.o, obj.t), 0);
       const pieces3 = tpls.map(({ obj: tpl, center }) => {
         const holder = new THREE.Group();
         const m = tpl.clone(true);
@@ -721,6 +869,64 @@ export default function Board3D(props: Board3DProps) {
 
     // Círculo rojo bajo cada rey en jaque, mientras dure.
     const checkRings = new Map<number, VfxHandle>();
+    // Quién da jaque: para cada rey amenazado, las piezas enemigas que lo atacan.
+    // Para aislar una pieza, las demás de su ejército pasan a ser del rey (siguen tapando, pero no atacan).
+    function checkers(b: Board, king: Sq): Sq[] {
+      const kp = b[king.r][king.c];
+      if (!kp) return [];
+      const out: Sq[] = [];
+      for (let r = 0; r < SIZE; r++)
+        for (let c = 0; c < SIZE; c++) {
+          const x = b[r][c];
+          if (!x || x.o === kp.o) continue;
+          const iso = b.map((row, rr) => row.map((q, cc) => (q && q.o === x.o && (rr !== r || cc !== c) ? { ...q, o: kp.o } : q)));
+          if (isAttacked(iso, king, [x.o])) out.push({ r, c });
+        }
+      return out;
+    }
+    // Rayo rojo de la pieza que da jaque al rey, y un anillo bajo ella.
+    type CheckLink = { beam: THREE.Mesh; ring: VfxHandle | null; from: THREE.Vector3; to: THREE.Vector3 };
+    let checkLinks: CheckLink[] = [];
+    let checkKey = "";
+    const beamGeo = new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2).translate(0.5, 0, 0);
+    function clearCheckLinks() {
+      for (const l of checkLinks) {
+        scene.remove(l.beam);
+        (l.beam.material as THREE.Material).dispose();
+        stopVfx(l.ring, 0.2);
+      }
+      checkLinks = [];
+    }
+    function updateCheckLinks(b: Board, checks: Sq[], time: number) {
+      const key = checks.length ? checks.map((k) => `${k.r},${k.c}`).join("|") + ":" + b.map((row) => row.map((q) => (q ? q.o + q.t : ".")).join("")).join("") : "";
+      if (key !== checkKey) {
+        checkKey = key;
+        clearCheckLinks();
+        for (const k of checks)
+          for (const a of checkers(b, k)) {
+            const col = new THREE.Color(0xff3030);
+            const from = new THREE.Vector3(wx(a.c), SQ_TOP + 0.06, wz(a.r)), to = new THREE.Vector3(wx(k.c), SQ_TOP + 0.06, wz(k.r));
+            const beam = new THREE.Mesh(beamGeo, new THREE.MeshBasicMaterial({ color: col, transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false }));
+            const d = to.clone().sub(from);
+            beam.position.copy(from);
+            beam.rotation.y = -Math.atan2(d.z, d.x);
+            beam.scale.set(d.length(), 1, 0.22);
+            scene.add(beam);
+            const ring = vfx.ready("ring")
+              ? playVfx("ring", { at: from.clone().setY(SQ_TOP + 0.02), scale: 0.2, loop: true, additive: true, intensity: 1.1, tint: col, tintAmount: 0.6 })
+              : null;
+            checkLinks.push({ beam, ring, from, to });
+          }
+      }
+      for (const l of checkLinks) {
+        // si el anillo aún no había cargado al dar el jaque, lo ponemos ahora
+        if (!l.ring && vfx.ready("ring"))
+          l.ring = playVfx("ring", { at: l.from.clone().setY(SQ_TOP + 0.02), scale: 0.2, loop: true, additive: true, intensity: 1.1, tint: new THREE.Color(0xff3030), tintAmount: 0.6 });
+        (l.beam.material as THREE.MeshBasicMaterial).opacity = 0.6 + Math.sin(time * 7) * 0.3;
+        if (l.ring) l.ring.glow = 1 + Math.sin(time * 7) * 0.35;
+      }
+    }
+
     function updateCheckRings(checks: Sq[], time: number) {
       const want = new Set(checks.map((k) => k.r * SIZE + k.c));
       for (const [k, h] of checkRings) if (!want.has(k)) { checkRings.delete(k); stopVfx(h); }
@@ -925,10 +1131,24 @@ export default function Board3D(props: Board3DProps) {
     // ---------- Colores de casillas (selección, última jugada, jaque, hover) ----------
     const SEL = new THREE.Color(0x5aa0ff), LAST = new THREE.Color(0xf2c94c), CHECK = new THREE.Color(0xff3030), HOVER = new THREE.Color(0xffffff);
     const tmp = new THREE.Color();
+    // Ondas de luz que recorren las casillas (al mover una pieza y al cambiar de turno)
+    const ripples: { x: number; z: number; t0: number; col: THREE.Color; speed: number; amp: number }[] = [];
+    function addRipple(x: number, z: number, hex: string, speed = 9, amp = 0.55) {
+      ripples.push({ x, z, t0: timer.getElapsed(), col: new THREE.Color(hex), speed, amp });
+      if (ripples.length > 4) ripples.shift();
+    }
     function paintCells(time: number) {
       const p = propsRef.current;
+      for (let k = ripples.length - 1; k >= 0; k--) if (time - ripples[k].t0 > 2.2) ripples.splice(k, 1);
       cells.forEach((s, i) => {
         tmp.copy((s.r + s.c) % 2 ? DARK : LIGHT);
+        for (const rp of ripples) {
+          const age = time - rp.t0;
+          const d = Math.hypot(wx(s.c) - rp.x, wz(s.r) - rp.z);
+          const w = d - age * rp.speed;
+          const k = Math.exp(-w * w * 1.6) * Math.max(0, 1 - age / 2.2) * rp.amp;
+          if (k > 0.01) tmp.lerp(rp.col, k);
+        }
         const lm = p.lastMove;
         if (lm && ((lm.from.r === s.r && lm.from.c === s.c) || (lm.to.r === s.r && lm.to.c === s.c))) tmp.lerp(LAST, 0.45);
         if (p.selected && p.selected.r === s.r && p.selected.c === s.c) tmp.lerp(SEL, 0.65);
@@ -956,6 +1176,7 @@ export default function Board3D(props: Board3DProps) {
     // ---------- Bucle de render (60 fps o lo que dé la pantalla) ----------
     const timer = new THREE.Timer();
     const turnCol = new THREE.Color();
+    let lastTurnSeen = -1;
     renderer.setAnimationLoop(() => {
       timer.update();
       const dt = Math.min(timer.getDelta(), DT_MAX);
@@ -988,6 +1209,25 @@ export default function Board3D(props: Board3DProps) {
       // borde y luz del turno
       turnCol.set(PLAYER_COLORS[p.turn]);
       glowMat.color.copy(turnCol).multiplyScalar(1.4 + Math.sin(time * 3) * 0.4);
+      // cambio de turno: onda desde el trono hacia fuera con el color del nuevo turno, y el sello destella
+      if (p.turn !== lastTurnSeen) {
+        if (lastTurnSeen !== -1) {
+          addRipple(0, 0, PLAYER_COLORS[p.turn], 7, 0.3);
+          sigilKick = 1;
+        }
+        lastTurnSeen = p.turn;
+      }
+      sigilKick = Math.max(0, sigilKick - dt * 1.2);
+      sigil.rotation.y += dt * (0.06 + sigilKick * 0.8);
+      sigilMat.color.copy(turnCol).lerp(WARM, 0.35).multiplyScalar(1 + sigilKick * 1.5);
+      sigilMat.opacity = 0.26 + Math.sin(time * 1.3) * 0.06 + sigilKick * 0.35;
+      glow.children.forEach((o, gi) => {
+        const m = (o as THREE.Mesh).material as THREE.MeshBasicMaterial;
+        if (m.alphaMap) {
+          m.color.copy(turnCol).lerp(new THREE.Color(0xffd98a), 0.45).multiplyScalar(0.9 + Math.sin(time * 2.2 - gi * 0.5) * 0.35);
+          if (m.alphaMap.offset) m.alphaMap.offset.x = (time * 0.05) % 1;
+        }
+      });
       auraMat.color.lerp(turnCol, Math.min(1, dt * 3));
       auraMat.opacity = 0.32 + Math.sin(time * 1.5) * 0.06;
       sideLights.forEach((l, i) => (l.intensity += ((i === p.turn ? 40 : 10) - l.intensity) * Math.min(1, dt * 4)));
@@ -995,7 +1235,21 @@ export default function Board3D(props: Board3DProps) {
       placeMarkers(time);
       updateTomes(dt, time, p.turn);
       updateCheckRings(p.checks, time);
+      updateCheckLinks(p.board, p.checks, time);
       updateSelection(p.selected, p.turn);
+      if (p.attract) {
+        pieceLayer.visible = p.attract !== "gate";
+        if (!camTween && !orbit) {
+          // portada: vuelta lenta y baja alrededor del tablero
+          const cur = new THREE.Spherical().setFromVector3(camera.position);
+          const goalR = p.attract === "menu" ? 23 : 21;
+          cur.radius += (goalR - cur.radius) * Math.min(1, dt * 0.6);
+          cur.phi += (0.92 - cur.phi) * Math.min(1, dt * 0.6);
+          cur.theta += dt * 0.06;
+          camera.position.setFromSpherical(cur);
+          camera.lookAt(0, 0, 0);
+        }
+      }
       if (orbit && !camTween) {
         // cámara de victoria: vuelta lenta alrededor del ganador
         orbit.t += dt;
@@ -1038,7 +1292,7 @@ export default function Board3D(props: Board3DProps) {
       if (!w || !h) return;
       renderer.setSize(w, h);
       composer.setSize(w, h);
-      composer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+      composer.setPixelRatio(Math.min(window.devicePixelRatio, QUALITY[getSettings().quality].pixelRatio));
       camera.aspect = w / h;
       // En pantallas estrechas alejamos la cámara para que quepa el tablero
       camera.fov = w / h < 1 ? 38 + (1 - w / h) * 30 : 38;
@@ -1050,6 +1304,34 @@ export default function Board3D(props: Board3DProps) {
 
     // ---------- API para los efectos de React ----------
     let ready = false;
+    let pendingIntro = false;
+    // Portada: cada ejército cae del cielo por turnos (Rojo, Azul, Amarillo, Verde) y rebota en su casilla.
+    function armyIntro() {
+      const seq = [0, 0, 0, 0];
+      for (const [, obj] of pieces) {
+        const r = obj.root, delay = 0.35 + obj.o * 0.5 + seq[obj.o]++ * 0.022, total = 0.75 + delay;
+        r.visible = false;
+        r.position.y = SQ_TOP + 7;
+        tween(total, (k) => {
+          const kk = Math.max(0, (k * total - delay) / 0.75);
+          if (kk <= 0) return;
+          r.visible = true;
+          const e = 1 - Math.pow(1 - Math.min(1, kk), 3);
+          r.position.y = SQ_TOP + (1 - e) * 7 + Math.sin(Math.min(1, kk) * Math.PI) * 0.4 * (1 - kk);
+          const sq = kk < 0.85 ? 1 : 1 - Math.sin(((kk - 0.85) / 0.15) * Math.PI) * 0.18;
+          r.scale.set(1 / Math.sqrt(sq), sq, 1 / Math.sqrt(sq));
+        }, () => {
+          r.scale.set(1, 1, 1);
+          r.position.y = SQ_TOP;
+          fx.sparks(new THREE.Vector3(r.position.x, SQ_TOP, r.position.z), new THREE.Color(PLAYER_COLORS[obj.o]), 6, 0.35);
+        }, true);
+      }
+      fx.later(0.35 + 3 * 0.5 + 0.9, () => {
+        addRipple(0, 0, "#f3d77a", 7, 0.35);
+        sigilKick = 1;
+        bloomKick = 0.5;
+      });
+    }
     api.current = {
       sync: (np, prev) => {
         if (!ready) return;
@@ -1070,6 +1352,11 @@ export default function Board3D(props: Board3DProps) {
         flyTo(new THREE.Spherical(cur.radius, cur.phi, cur.theta + ((c.deg ?? 90) * Math.PI) / 180), 0.7);
       },
       intro: () => {
+        if (!ready) {
+          pendingIntro = true;
+          return;
+        }
+        if (propsRef.current.attract) return armyIntro();
         let i = 0;
         const bounce = (x: number) => {
           const n = 7.5625, d = 2.75;
@@ -1123,10 +1410,25 @@ export default function Board3D(props: Board3DProps) {
               });
             break;
           }
-          case "promotion":
-            if (e.to === "Q") ascension(pos(e.at), e.color);
-            else fx.later(0.35, () => fx.strike(pos(e.at), col));
+          case "promotion": {
+            const key = e.at.r * SIZE + e.at.c;
+            const go = (piece?: THREE.Object3D) =>
+              playPromotion(
+                { scene, fx, diveTo, slowMo, setTitle, vfx },
+                { at: pos(e.at), owner: e.by, to: e.to as "Q" | "R" | "B" | "N", hex: e.color, piece },
+              );
+            // Jugada real: esperamos a que el peón aterrice y cambie de modelo; en pruebas, ya.
+            const cur = pieces.get(key);
+            if (cur && cur.t === e.to) go(cur.root);
+            else if (cur) {
+              promoPending.add(key);
+              promoStart = (_k, root) => go(root);
+              setTimeout(() => {
+                if (promoPending.delete(key)) go();
+              }, 1500);
+            } else go();
             break;
+          }
           case "check": {
             const k = kingOf(e.target);
             if (k) {
@@ -1163,7 +1465,7 @@ export default function Board3D(props: Board3DProps) {
             break;
           }
           case "start":
-            playVfx("aperture", { at: new THREE.Vector3(0, SQ_TOP + 0.03, 0), scale: 0.22, additive: true, intensity: 1.2 }, undefined, 0.8);
+            playVfx("aperture", { at: new THREE.Vector3(0, SQ_TOP + 0.03, 0), scale: 0.22, additive: true, intensity: 0.6 }, undefined, 0.8);
             fx.flash(new THREE.Vector3(), new THREE.Color(0xbfe0ff), 160, 0.6);
             fx.shockwave(new THREE.Vector3(), new THREE.Color(0xbfe0ff), 10, 1);
             fx.later(0.75, () => fx.addTrauma(0.35));
@@ -1202,12 +1504,17 @@ export default function Board3D(props: Board3DProps) {
         const p = propsRef.current;
         placeAll(p.board);
         api.current?.setMode(p.mode, p.view);
+        if (pendingIntro) {
+          pendingIntro = false;
+          api.current?.intro();
+        }
       },
       undefined,
       () => propsRef.current.onError(),
     );
 
     return () => {
+      offSettings();
       renderer.setAnimationLoop(null);
       ro.disconnect();
       el.removeEventListener("pointerdown", onDown);

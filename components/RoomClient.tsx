@@ -15,7 +15,9 @@ import {
   inCheck,
   isPromotion,
   legalMovesFrom,
+  initialBoard,
   onBoard,
+  removePieces,
   rotateCW,
 } from "@/lib/chess4";
 import type { PublicRoom } from "@/lib/rooms";
@@ -28,6 +30,9 @@ import "./boardCamera.css";
 import PieceSprite from "./PieceSprite";
 import Board3D from "./board3d/Board3D";
 import TestPanel from "./TestPanel";
+import { addBot, getBots, removeBot, useBots, type BotLevel } from "./bots";
+import { uid } from "./uid";
+import SettingsButton from "./SettingsPanel";
 
 const POLL_MS = 1000;
 
@@ -35,12 +40,12 @@ function getToken(): string {
   try {
     let t = readStoredValue(localStorage, "chess-v2-token");
     if (!t) {
-      t = crypto.randomUUID();
+      t = uid();
       localStorage.setItem("chess-v2-token", t);
     }
     return t;
   } catch {
-    return (globalThis as { __t?: string }).__t ??= crypto.randomUUID();
+    return (globalThis as { __t?: string }).__t ??= uid();
   }
 }
 
@@ -54,6 +59,35 @@ export default function RoomClient({ id }: { id: string }) {
   const [pendingPromo, setPendingPromo] = useState<Move | null>(null);
   const [muted, setMutedState] = useState(false);
   const fx = useGameFx(room);
+  // Bots: el anfitrión los sienta y su navegador juega por ellos (components/bots.ts).
+  useBots(room);
+  const [botLevel, setBotLevel] = useState<BotLevel>("normal");
+  const [botBusy, setBotBusy] = useState(false);
+  async function fillWithBots() {
+    if (!room) return;
+    setBotBusy(true);
+    try {
+      for (let i = 0; i < 4; i++) if (!room.seats[i]) await addBot(room.id, i as Player, botLevel);
+      await refresh();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "No se pudo añadir el bot.");
+    } finally {
+      setBotBusy(false);
+    }
+  }
+  async function oneBot(seat: Player, add: boolean) {
+    if (!room) return;
+    setBotBusy(true);
+    try {
+      if (add) await addBot(room.id, seat, botLevel);
+      else await removeBot(room.id, seat);
+      await refresh();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "No se pudo cambiar el bot.");
+    } finally {
+      setBotBusy(false);
+    }
+  }
   const camera = useBoardCamera();
   // Tablero 3D (WebGL). Si el navegador no puede, o con ?plano en la URL, se usa el tablero plano.
   const [use3D, setUse3D] = useState(true);
@@ -126,6 +160,16 @@ export default function RoomClient({ id }: { id: string }) {
     else setRoom(data);
   }
 
+  // Llegada desde el menú (crear o unirse): te sienta solo con tu nombre en el primer color libre.
+  const autoDone = useRef(false);
+  useEffect(() => {
+    if (!room || autoDone.current) return;
+    if (!new URLSearchParams(location.search).has("auto")) return;
+    autoDone.current = true;
+    history.replaceState(null, "", location.pathname);
+    if (room.status === "lobby" && room.you === null && room.seats.some((s) => !s)) act({ action: "join", name: name || "Jugador" });
+  }, [room]); // eslint-disable-line react-hooks/exhaustive-deps
+
   const game = room?.game ?? null;
   const you = room?.you ?? null;
   const view = you ?? 0;
@@ -160,6 +204,14 @@ export default function RoomClient({ id }: { id: string }) {
     } else setSelected(null);
   }
 
+  const lobbyBoard = useMemo(() => {
+    let b = initialBoard();
+    room?.seats.forEach((st, i) => {
+      if (!st) b = removePieces(b, i as Player);
+    });
+    return b;
+  }, [room?.seats.map((x) => (x ? 1 : 0)).join("")]); // eslint-disable-line react-hooks/exhaustive-deps
+
   if (error && !room) {
     return (
       <main className="home">
@@ -173,6 +225,67 @@ export default function RoomClient({ id }: { id: string }) {
 
   const link = typeof window !== "undefined" ? window.location.href : "";
   const seatedCount = room.seats.filter(Boolean).length;
+  const lobbyCard = room && (
+            <div className="lobbyNote">
+                <p>Esperando jugadores ({seatedCount}/4).</p>
+                {you === null && seatedCount === 4 ? (
+                  <>
+                    {/* Sala llena sin ti (p. ej. rellenada con bots de prueba): nadie de aquí puede empezarla. */}
+                    <p>La sala está llena y no tienes puesto, así que no puedes empezar esta partida.</p>
+                    <p>
+                      <a className="primaryLink" href="/">
+                        Crear otra sala
+                      </a>
+                    </p>
+                  </>
+                ) : (
+                  <div className="invite">
+                    <p>Invita a tus amigos con este código:</p>
+                    <div className="inviteCode">{room.id}</div>
+                    <div className="inviteBtns">
+                      <button
+                        className="primary"
+                        onClick={() => {
+                          navigator.clipboard?.writeText(link);
+                          setCopied(true);
+                          setTimeout(() => setCopied(false), 1500);
+                        }}
+                      >
+                        {copied ? "¡Copiado!" : "📋 Copiar enlace"}
+                      </button>
+                      <button onClick={() => navigator.clipboard?.writeText(room.id)}>Copiar código</button>
+                    </div>
+                    {room.isHost && you !== null && (
+                      <button className="primary inviteStart" disabled={seatedCount < 2} onClick={() => act({ action: "start" })}>
+                        ⚔ Empezar partida {seatedCount < 2 ? "(falta 1 jugador)" : `(${seatedCount} jugadores)`}
+                      </button>
+                    )}
+                    {room.isHost && you !== null && seatedCount < 4 && (
+                      <div className="botBox">
+                        <span>¿Sin amigos a mano? Juega contra bots:</span>
+                        <div className="botLevel" role="radiogroup" aria-label="Dificultad de los bots">
+                          {(["facil", "normal"] as BotLevel[]).map((l) => (
+                            <button key={l} role="radio" aria-checked={botLevel === l} className={botLevel === l ? "on" : ""} onClick={() => setBotLevel(l)}>
+                              {l === "facil" ? "Fácil" : "Normal"}
+                            </button>
+                          ))}
+                        </div>
+                        <button className="botFill" disabled={botBusy} onClick={fillWithBots}>
+                          🤖 Llenar con bots ({4 - seatedCount})
+                        </button>
+                      </div>
+                    )}
+                    <p className="inviteHint">
+                      {you === null
+                        ? "Elige tu color en la lista de la derecha para sentarte."
+                        : room.isHost
+                          ? "Puedes empezar con 2, 3 o 4 jugadores."
+                          : "Espera a que el anfitrión empiece la partida."}
+                    </p>
+                  </div>
+                )}
+              </div>
+  );
 
   return (
     <main className="room" onPointerDown={unlockAudio}>
@@ -183,7 +296,7 @@ export default function RoomClient({ id }: { id: string }) {
         delay={use3D && game ? 1300 : 0}
         // En 3D, la caída de dama/torre y la ascensión se hacen dentro del tablero (partículas, esquirlas, cámara)
         skip={(e) =>
-          use3D && !!game && ((e.kind === "capture" && (e.victim === "Q" || e.victim === "R")) || (e.kind === "promotion" && e.to === "Q") || e.kind === "eliminated" || e.kind === "win")
+          use3D && !!game && ((e.kind === "capture" && (e.victim === "Q" || e.victim === "R")) || e.kind === "promotion" || e.kind === "eliminated" || e.kind === "win")
         }
       />
       <header className="bar">
@@ -199,6 +312,7 @@ export default function RoomClient({ id }: { id: string }) {
         >
           {muted ? "🔇" : "🔊"}
         </button>
+        <SettingsButton />
         <button
           onClick={() => {
             navigator.clipboard?.writeText(link);
@@ -212,30 +326,31 @@ export default function RoomClient({ id }: { id: string }) {
 
       <div className="layout">
         <section className="boardWrap">
-          {game ? (
-            <div className={`boardCam ${use3D ? "" : "flat"}`}>
+          {game || use3D ? (
+            // Un solo tablero 3D para la sala de espera y la partida: al empezar no se vuelve a montar
+            <div className={`boardCam ${use3D ? "" : "flat"} ${game ? "" : "lobby3d"}`}>
             {/* En 3D, coronación, caída y victoria llevan su título dentro del tablero */}
             <Banner banner={use3D && fx.banner && ["promo", "out", "win"].includes(fx.banner.kind) ? null : fx.banner} />
             {use3D ? (
               <Board3D
-                board={game.board}
-                lastMove={game.lastMove}
-                turn={game.winner ?? game.turn}
+                board={game ? game.board : lobbyBoard}
+                lastMove={game ? game.lastMove : null}
+                turn={game ? game.winner ?? game.turn : ((you ?? 0) as Player)}
                 view={view}
-                selected={selected}
-                targets={targets}
-                checks={checkedKings}
+                selected={game ? selected : null}
+                targets={game ? targets : []}
+                checks={game ? checkedKings : []}
                 mine={you}
-                mode={camera.mode}
+                mode={game ? camera.mode : "fixed"}
                 camCmd={camera.cmd}
                 intro={fx.intro}
                 shake={fx.shake}
                 burst={fx.burst}
                 event={fx.cinematic}
-                onSquare={clickSquare}
+                onSquare={game ? clickSquare : () => {}}
                 onError={() => setUse3D(false)}
               />
-            ) : (
+            ) : game ? (
             <div
               ref={boardRef}
               className={["board", introOn && "intro", myTurn && "myTurn"].filter(Boolean).join(" ")}
@@ -290,25 +405,11 @@ export default function RoomClient({ id }: { id: string }) {
                 );
               })}
             </div>
-            )}
+            ) : null}
+            {!game && <div className="lobbyOverlay">{lobbyCard}</div>}
             </div>
           ) : (
-            <div className="lobbyNote">
-              <p>Esperando jugadores ({seatedCount}/4).</p>
-              {you === null && seatedCount === 4 ? (
-                <>
-                  {/* Sala llena sin ti (p. ej. rellenada con bots de prueba): nadie de aquí puede empezarla. */}
-                  <p>La sala está llena y no tienes puesto, así que no puedes empezar esta partida.</p>
-                  <p>
-                    <a className="primaryLink" href="/">
-                      Crear otra sala
-                    </a>
-                  </p>
-                </>
-              ) : (
-                <p>Comparte el enlace de la sala. El anfitrión puede empezar con 2, 3 o 4 jugadores.</p>
-              )}
-            </div>
+            lobbyCard
           )}
         </section>
 
@@ -384,6 +485,17 @@ export default function RoomClient({ id }: { id: string }) {
                   <span className="seatColor">{PLAYER_NAMES[i]}</span>
                   {!s && you === null && room.status === "lobby" && (
                     <button onClick={() => act({ action: "join", name: name || "Jugador", seat: i })}>Sentarse</button>
+                  )}
+                  {/* El anfitrión puede poner o quitar un bot en cada color mientras espera */}
+                  {room.isHost && you !== null && room.status === "lobby" && !s && (
+                    <button className="seatBot" disabled={botBusy} title="Poner un bot en este color" onClick={() => oneBot(i as Player, true)}>
+                      🤖 Bot
+                    </button>
+                  )}
+                  {room.isHost && room.status === "lobby" && s && getBots(room.id)[i as Player] && (
+                    <button className="seatBot" disabled={botBusy} title="Quitar el bot" onClick={() => oneBot(i as Player, false)}>
+                      ✕
+                    </button>
                   )}
                 </li>
               );

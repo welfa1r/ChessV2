@@ -36,24 +36,26 @@
   background: #1b2238;
 }
 
-.biPiece {
+/* Capa plana de piezas encima del tablero (BoardIntro.tsx las coloca sobre su casilla). */
+.biPieces {
   position: absolute;
   inset: 0;
-  display: flex;
-  align-items: flex-end;
-  justify-content: center;
-  font-size: min(5.2vmin, 44px);
-  line-height: 1;
-  transform-origin: 50% 85%;
-  transform: rotateX(calc(var(--tilt) * -1));
-  text-shadow: 0 0 2px #000, 0 2px 0 rgba(0, 0, 0, 0.6), 0 0 14px currentColor;
+  pointer-events: none;
 }
 
-/* Sprites renderizados en Blender: más anchos que la casilla y apoyados en ella. */
+.biPiece {
+  position: absolute;
+  left: -999px;
+  top: -999px;
+  transform-origin: 50% 90%;
+}
+
+/* Sprites renderizados en Blender, de pie sobre su casilla. */
 .biPiece img {
-  width: 170%;
-  max-width: none;
-  margin-bottom: -8%;
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
   user-select: none;
   filter: drop-shadow(0 0 5px currentColor) drop-shadow(0 4px 3px rgba(0, 0, 0, 0.65));
 }
@@ -111,14 +113,14 @@
 @keyframes biArrive {
   from {
     opacity: 0;
-    transform: rotateX(calc(var(--tilt) * -1)) translateY(-260%) scale(1.4);
+    transform: translateY(-160%) scale(1.4);
   }
   70% {
     opacity: 1;
   }
   to {
     opacity: 1;
-    transform: rotateX(calc(var(--tilt) * -1)) translateY(0) scale(1);
+    transform: translateY(0) scale(1);
   }
 }
 
@@ -144,4 +146,21 @@
   .bi-intro .biThrone {
     animation: none;
   }
+}
+
+/* Portada 3D (MenuBoard3D): el lienzo ocupa el fondo y no recibe clics. */
+.menu3d {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  pointer-events: none;
+  transition: opacity 1.2s ease, filter 1.2s ease;
+}
+.m3d-gate {
+  opacity: 0.55;
+  filter: blur(1px);
+}
+.m3d-menu {
+  opacity: 0.6;
+  filter: saturate(0.85) brightness(0.8);
 }
