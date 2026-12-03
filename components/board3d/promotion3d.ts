@@ -103,9 +103,27 @@ export function playPromotion(ctx: PromotionCtx, o: PromotionOpts): void {
   ctx.slowMo(0.55, 0.2);
 
   // La pieza nueva espera escondida hasta la transformación.
+  // El tablero hace aparecer el modelo nuevo con su propio "pop" de escala; para que no se adelante,
+  // la pieza queda invisible hasta la transformación y luego manda esta animación (escala final 1).
   const piece = o.piece;
-  const pieceScale = piece ? piece.scale.clone() : null;
-  if (piece) piece.scale.setScalar(0.001);
+  const pieceScale = piece ? new THREE.Vector3(1, 1, 1) : null;
+  let pieceTop = 1.1; // altura de la pieza (para posar la corona encima)
+  if (piece) {
+    // Altura propia de la pieza, medida en su espacio local con escala 1 (no vale la caja en el mundo:
+    // la pieza puede seguir en el aire terminando el salto o con la escala del "pop" de aparición).
+    piece.updateMatrixWorld(true);
+    const inv = piece.matrixWorld.clone().invert();
+    const box = new THREE.Box3();
+    piece.traverse((c) => {
+      const mesh = c as THREE.Mesh;
+      if (!mesh.isMesh || !mesh.geometry) return;
+      mesh.geometry.computeBoundingBox();
+      const b = mesh.geometry.boundingBox!.clone().applyMatrix4(inv.clone().multiply(mesh.matrixWorld));
+      box.union(b);
+    });
+    if (Number.isFinite(box.max.y)) pieceTop = Math.min(2.4, Math.max(0.5, box.max.y));
+    piece.visible = false;
+  }
 
   // ---------- 1) Carga ----------
   let circle: THREE.Mesh | null = null;
@@ -151,7 +169,7 @@ export function playPromotion(ctx: PromotionCtx, o: PromotionOpts): void {
         disposers.push(() => m.dispose());
       }
     });
-    crown.position.y = 2.8;
+    crown.position.y = 9; // se coloca al aparecer
     crown.scale.setScalar(1.05);
     crown.visible = false;
     group.add(crown);
@@ -164,7 +182,15 @@ export function playPromotion(ctx: PromotionCtx, o: PromotionOpts): void {
   }));
 
   // ---------- Línea de tiempo ----------
-  const HEIGHT = 1.6; // altura a la que se posa la corona (encima de una dama)
+  let HEIGHT = pieceTop + 0.12; // la corona se posa justo sobre la cabeza de la pieza nueva
+  const START = HEIGHT + 1.4;
+  const box = new THREE.Box3();
+  // Cabeza real de la pieza en el mundo (relativa a la casilla), cuando ya es visible.
+  const headY = () => {
+    if (!piece || !piece.visible) return null;
+    box.setFromObject(piece);
+    return Number.isFinite(box.max.y) ? box.max.y - at.y : null;
+  };
   let t = 0;
   let revealed = false;
   let crownShown = false;
@@ -193,9 +219,13 @@ export function playPromotion(ctx: PromotionCtx, o: PromotionOpts): void {
     }
 
     // Transformación: la pieza nace dentro de las cintas
-    if (piece && pieceScale && t > 1.0) {
-      const k = clamp01((t - 1.0) / 0.5);
-      piece.scale.copy(pieceScale).multiplyScalar(Math.max(0.001, easeOutBack(k)));
+    if (piece && pieceScale) {
+      if (t <= 1.0) piece.visible = false;
+      else {
+        piece.visible = true;
+        const k = clamp01((t - 1.0) / 0.5);
+        piece.scale.copy(pieceScale).multiplyScalar(Math.max(0.001, easeOutBack(k)));
+      }
     }
 
     // La corona baja girando y se posa a 1,35
@@ -206,7 +236,9 @@ export function playPromotion(ctx: PromotionCtx, o: PromotionOpts): void {
       }
       if (crownShown && !revealed) {
         const k = clamp01((t - 0.75) / 0.6);
-        crown.position.y = 2.8 + (HEIGHT - 2.8) * easeInOut(k);
+        const h = headY();
+        if (h !== null && t > 1.25) HEIGHT = h + 0.05; // al final se ajusta a la pieza ya crecida
+        crown.position.y = START + (HEIGHT - START) * easeInOut(k);
         crown.rotation.y += dt * (4 - 3 * k);
       }
     }
@@ -220,7 +252,10 @@ export function playPromotion(ctx: PromotionCtx, o: PromotionOpts): void {
     if (done) {
       scene.remove(group);
       disposers.forEach((d) => d());
-      if (piece && pieceScale) piece.scale.copy(pieceScale);
+      if (piece && pieceScale) {
+        piece.visible = true;
+        piece.scale.copy(pieceScale);
+      }
     }
     return !done;
   });
@@ -229,10 +264,10 @@ export function playPromotion(ctx: PromotionCtx, o: PromotionOpts): void {
   function reveal() {
     ctx.slowMo(0.35, 0.01);
     const top = at.clone().setY(at.y + HEIGHT);
+
     if (crown) crown.visible = false;
-    fx.flash(top, GOLD.clone().lerp(col, 0.3), 55, 0.35);
-    fx.shockwave(at, tint, 3.5, 0.7);
-    fx.shockwave(at, GOLD, 5, 0.95, 0.08);
+    // Sin destello de pantalla: con la cámara tan cerca y el bloom, lo blanqueaba todo.
+    fx.shockwave(at, tint, 3, 0.6);
     fx.addTrauma(0.45);
     // La corona estalla en chispas de oro
     fx.particles(new GpuParticles(top, {
