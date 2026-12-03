@@ -1,9 +1,10 @@
 "use client";
 
-import { readStoredValue } from "@/lib/browserStorage";
+import { getToken, readStoredValue } from "@/lib/browserStorage";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Move,
+  canClaimVictory,
   PLAYER_COLORS,
   PLAYER_NAMES,
   PROMO_TYPES,
@@ -29,19 +30,26 @@ import PieceSprite from "./PieceSprite";
 import Board3D from "./board3d/Board3D";
 import TestPanel from "./TestPanel";
 
+import VolumeControl from "./VolumeControl";
+import { MODE_NAMES, RHYTHMS } from "@/lib/modes";
+
 const POLL_MS = 1000;
 
-function getToken(): string {
-  try {
-    let t = readStoredValue(localStorage, "chess-v2-token");
-    if (!t) {
-      t = crypto.randomUUID();
-      localStorage.setItem("chess-v2-token", t);
-    }
-    return t;
-  } catch {
-    return (globalThis as { __t?: string }).__t ??= crypto.randomUUID();
-  }
+function GameClock({ room }: { room: PublicRoom }) {
+  const [now, setNow] = useState(Date.now);
+  useEffect(() => {
+    if (room.status !== "playing") return;
+    const timer = setInterval(() => setNow(Date.now()), 250);
+    return () => clearInterval(timer);
+  }, [room.status]);
+  const { clock, game } = room;
+  if (!clock || !game) return null;
+  return <ul aria-label="Tiempo por jugador">{room.seats.map((seat, i) => {
+    if (!seat) return null;
+    const elapsed = room.status === "playing" && game.turn === i ? Math.max(0, now - clock.turnStartedAt - RHYTHMS[room.rhythm].delay * 1000) : 0;
+    const seconds = Math.ceil(Math.max(0, clock.remainingMs[i] - elapsed) / 1000);
+    return <li key={i}>{seat.name} · {Math.floor(seconds / 60)}:{String(seconds % 60).padStart(2, "0")}</li>;
+  })}</ul>;
 }
 
 export default function RoomClient({ id }: { id: string }) {
@@ -50,6 +58,9 @@ export default function RoomClient({ id }: { id: string }) {
   const [error, setError] = useState<string | null>(null);
   const [name, setName] = useState("");
   const [selected, setSelected] = useState<Sq | null>(null);
+  const [drawing, setDrawing] = useState(false);
+  const [arrowStart, setArrowStart] = useState<Sq | null>(null);
+  const [teamText, setTeamText] = useState("");
   const [copied, setCopied] = useState(false);
   const [pendingPromo, setPendingPromo] = useState<Move | null>(null);
   const [muted, setMutedState] = useState(false);
@@ -104,7 +115,7 @@ export default function RoomClient({ id }: { id: string }) {
       setError(data.error);
       return;
     }
-    setRoom((prev) => (prev && prev.version === data.version ? prev : data));
+    setRoom((prev) => (prev && prev.version >= data.version ? prev : data));
   }, [id, token]);
 
   useEffect(() => {
@@ -116,14 +127,19 @@ export default function RoomClient({ id }: { id: string }) {
   async function act(body: object) {
     if (!token) return;
     setError(null);
-    const res = await fetch(`/api/rooms/${id}`, {
-      method: "POST",
-      headers: { "x-player-token": token, "Content-Type": "application/json" },
-      body: JSON.stringify(body),
-    });
-    const data = await res.json();
-    if (!res.ok) setError(data.error);
-    else setRoom(data);
+    try {
+      const res = await fetch(`/api/rooms/${id}`, {
+        method: "POST",
+        headers: { "x-player-token": token, "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+      });
+      const data = await res.json();
+      if (!res.ok) setError(data.error);
+      else setRoom(prev => prev && prev.version > data.version ? prev : data);
+      return res.ok;
+    } catch {
+      setError("No se pudo conectar con la sala. Inténtalo otra vez.");
+    }
   }
 
   const game = room?.game ?? null;
@@ -133,24 +149,33 @@ export default function RoomClient({ id }: { id: string }) {
 
   const targets = useMemo(() => {
     if (!game || !selected || !myTurn) return [];
-    return legalMovesFrom(game.board, selected, game.alive, game.passes);
+    return legalMovesFrom(game.board, selected, game.alive, game.passes, game.mode);
   }, [game, selected, myTurn]);
 
   const checkedKings = useMemo(() => {
     if (!game) return [];
     return ([0, 1, 2, 3] as Player[])
-      .filter((p) => game.alive[p] && inCheck(game.board, p, game.alive))
+      .filter((p) => game.alive[p] && inCheck(game.board, p, game.alive, game.mode))
       .map((p) => findKing(game.board, p)!)
       .filter(Boolean);
   }, [game]);
 
   function clickSquare(sq: Sq) {
+    if (drawing && room?.mode === "teams" && room.status === "playing") {
+      if (!arrowStart) setArrowStart(sq);
+      else {
+        void act({action:"team", text:"", arrow:{from:arrowStart,to:sq}});
+        setArrowStart(null);
+        setDrawing(false);
+      }
+      return;
+    }
     if (!game || !myTurn) return;
     const piece = game.board[sq.r][sq.c];
     if (selected && targets.some((t) => t.r === sq.r && t.c === sq.c)) {
       const move: Move = { from: selected, to: sq };
       setSelected(null);
-      if (isPromotion(game.board, move)) setPendingPromo(move);
+      if (game.mode !== "ffa" && isPromotion(game.board, move, game.mode)) setPendingPromo(move);
       else act({ action: "move", move });
       return;
     }
@@ -172,7 +197,28 @@ export default function RoomClient({ id }: { id: string }) {
   if (!room) return <main className="home">Cargando sala…</main>;
 
   const link = typeof window !== "undefined" ? window.location.href : "";
+  const arrow = room.teamNotes.filter(n => n.arrow).at(-1)?.arrow;
   const seatedCount = room.seats.filter(Boolean).length;
+
+  if (room.status === "lobby" && you === null && seatedCount < 4) {
+    return (
+      <main className="home">
+        <h1>Unirse a la sala {room.id}</h1>
+        <p>{MODE_NAMES[room.mode]} · {RHYTHMS[room.rhythm].label} · {seatedCount}/4 jugadores</p>
+        <form className="controls" onSubmit={e => {
+          e.preventDefault();
+          void act({ action: "join", name });
+          try { localStorage.setItem("chess-v2-name", name.trim()); } catch {}
+        }}>
+          <label htmlFor="guest-name">Tu nombre de jugador</label>
+          <input id="guest-name" autoComplete="nickname" value={name} onChange={e => setName(e.target.value)} required maxLength={20} />
+          <button className="primary" disabled={!name.trim()}>Entrar en la sala de espera</button>
+        </form>
+        {error && <p role="alert">{error}</p>}
+        <a href="/">Volver al inicio</a>
+      </main>
+    );
+  }
 
   return (
     <main className="room" onPointerDown={unlockAudio}>
@@ -188,7 +234,10 @@ export default function RoomClient({ id }: { id: string }) {
       />
       <header className="bar">
         <a href="/" className="logo">Chess V2</a>
-        <span className="code">Sala {room.id}</span>
+        <button className="code" title="Copiar código de la sala" onClick={async () => {
+          try { await navigator.clipboard.writeText(room.id); }
+          catch { setError("Copia este código: " + room.id); }
+        }}>Sala {room.id}</button>
         <button
           className="mute"
           title={muted ? "Activar sonido" : "Silenciar"}
@@ -218,11 +267,12 @@ export default function RoomClient({ id }: { id: string }) {
             <Banner banner={use3D && fx.banner && ["promo", "out", "win"].includes(fx.banner.kind) ? null : fx.banner} />
             {use3D ? (
               <Board3D
+                arrow={arrow}
                 board={game.board}
                 lastMove={game.lastMove}
                 turn={game.winner ?? game.turn}
                 view={view}
-                selected={selected}
+                selected={arrowStart ?? selected}
                 targets={targets}
                 checks={checkedKings}
                 mine={you}
@@ -246,13 +296,23 @@ export default function RoomClient({ id }: { id: string }) {
                 } as React.CSSProperties
               }
             >
+              {arrow && (() => {
+                const from = rotateCW(arrow.from, 4 - view);
+                const to = rotateCW(arrow.to, 4 - view);
+                const dx = to.c - from.c, dy = to.r - from.r;
+                return <span aria-hidden className="teamArrow" style={{
+                  left: (from.c + 0.5) * 100 / SIZE + "%", top: (from.r + 0.5) * 100 / SIZE + "%",
+                  width: Math.hypot(dx,dy) * 100 / SIZE + "%", transform: `rotate(${Math.atan2(dy,dx)}rad)`,
+                }} />;
+              })()}
               {Array.from({ length: SIZE * SIZE }, (_, i) => {
                 const display = { r: Math.floor(i / SIZE), c: i % SIZE };
                 const sq = rotateCW(display, view);
                 if (!onBoard(sq.r, sq.c)) return <div key={i} className="void" />;
                 const piece = game.board[sq.r][sq.c];
                 const dark = (sq.r + sq.c) % 2 === 1;
-                const isSel = selected?.r === sq.r && selected?.c === sq.c;
+                const focus = arrowStart ?? selected;
+                const isSel = focus?.r === sq.r && focus?.c === sq.c;
                 const isTarget = targets.some((t) => t.r === sq.r && t.c === sq.c);
                 const lm = game.lastMove;
                 const isLast = !!lm && ((lm.from.r === sq.r && lm.from.c === sq.c) || (lm.to.r === sq.r && lm.to.c === sq.c));
@@ -274,7 +334,7 @@ export default function RoomClient({ id }: { id: string }) {
                       <span
                         key={slide ? `s${slide.key}` : "p"}
                         className={["piece", slide && "slide", piece.o === you && myTurn && "mine"].filter(Boolean).join(" ")}
-                        style={{ color: PLAYER_COLORS[piece.o], "--i": i % 37, ...slideStyle } as React.CSSProperties}
+                        style={{ opacity: piece.dead ? 0.4 : 1, filter: piece.dead ? "grayscale(1)" : undefined, color: PLAYER_COLORS[piece.o], "--i": i % 37, ...slideStyle } as React.CSSProperties}
                       >
                         <PieceSprite owner={piece.o} type={piece.t} />
                       </span>
@@ -294,7 +354,7 @@ export default function RoomClient({ id }: { id: string }) {
             </div>
           ) : (
             <div className="lobbyNote">
-              <p>Esperando jugadores ({seatedCount}/4).</p>
+              <p>Sala de espera · {seatedCount}/4 jugadores · {MODE_NAMES[room.mode]} · {RHYTHMS[room.rhythm].label}</p>
               {you === null && seatedCount === 4 ? (
                 <>
                   {/* Sala llena sin ti (p. ej. rellenada con bots de prueba): nadie de aquí puede empezarla. */}
@@ -306,7 +366,7 @@ export default function RoomClient({ id }: { id: string }) {
                   </p>
                 </>
               ) : (
-                <p>Comparte el enlace de la sala. El anfitrión puede empezar con 2, 3 o 4 jugadores.</p>
+                <p>Comparte el código. {room.mode === "classic" ? "Se puede empezar con 2 a 4 jugadores." : "Se necesitan cuatro jugadores."}</p>
               )}
             </div>
           )}
@@ -315,7 +375,11 @@ export default function RoomClient({ id }: { id: string }) {
         <aside className="side">
           {game && (
             <div className="status">
-              {game.winner !== null ? (
+              {game.outcome ? (
+                <strong>{game.outcome.reason} · {game.outcome.winners.length
+                  ? game.outcome.winners.map(p => room.seats[p]?.name ?? PLAYER_NAMES[p]).join(" y ") + (game.outcome.winners.length === 1 ? " gana" : " comparten la victoria")
+                  : "Tablas"}</strong>
+              ) : game.winner !== null ? (
                 <strong style={{ color: PLAYER_COLORS[game.winner] }}>
                   ¡Gana {room.seats[game.winner]?.name ?? PLAYER_NAMES[game.winner]}!
                 </strong>
@@ -355,6 +419,24 @@ export default function RoomClient({ id }: { id: string }) {
             </div>
           )}
 
+          {room.mode === "teams" && room.status === "playing" && you !== null && (
+            <details><summary>Canal de equipo</summary>
+              <button type="button" aria-pressed={drawing} onClick={() => {
+                setDrawing(!drawing); setArrowStart(null); setSelected(null);
+              }}>{drawing ? "Cancelar flecha" : "Dibujar flecha"}</button>
+              {drawing && <p role="status">{arrowStart ? "Selecciona la casilla de destino." : "Selecciona la casilla de origen."}</p>}
+              <ul>{room.teamNotes.map((n,i) => <li key={i}>{room.seats[n.sender]?.name}: {n.text} {n.arrow && `${n.arrow.from.r},${n.arrow.from.c} → ${n.arrow.to.r},${n.arrow.to.c}`}</li>)}</ul>
+              <form className="controls" onSubmit={async e => {
+                e.preventDefault();
+                if (await act({action:"team", text:teamText})) setTeamText("");
+              }}>
+                <label>Mensaje privado<input required maxLength={160} value={teamText} onChange={e => setTeamText(e.target.value)} /></label>
+                <button>Enviar al compañero</button>
+              </form>
+            </details>
+          )}
+          <VolumeControl />
+          {room.clock && <GameClock room={room} />}
           <TestPanel
             inject={fx.inject}
             roomId={id}
@@ -380,10 +462,13 @@ export default function RoomClient({ id }: { id: string }) {
                   <span className="seatName">
                     {s ? s.name : <em>Libre</em>}
                     {you === i && " (tú)"}
+                    {room.mode === "teams" && (i % 2 ? " · Equipo azul/verde" : " · Equipo rojo/amarillo")}
+                    {game?.scores && ` · ${game.scores[i]} pts`}
+                    {room.hostSeat === i && " · Anfitrión"}
                   </span>
                   <span className="seatColor">{PLAYER_NAMES[i]}</span>
-                  {!s && you === null && room.status === "lobby" && (
-                    <button onClick={() => act({ action: "join", name: name || "Jugador", seat: i })}>Sentarse</button>
+                  {!s && you !== null && room.status === "lobby" && (
+                    <button onClick={() => act({ action: "join", name: room.seats[you]?.name, seat: i })}>Cambiar a {PLAYER_NAMES[i]}</button>
                   )}
                 </li>
               );
@@ -404,17 +489,17 @@ export default function RoomClient({ id }: { id: string }) {
                 }}
               />
               {you === null ? (
-                <button className="primary" onClick={() => act({ action: "join", name: name || "Jugador" })}>
+                <button className="primary" onClick={() => act({ action: "join", name })}>
                   Unirse
                 </button>
               ) : (
                 <>
-                  <button onClick={() => act({ action: "join", name: name || "Jugador" })}>Cambiar nombre</button>
+                  <button onClick={() => act({ action: "join", name })}>Cambiar nombre</button>
                   <button onClick={() => act({ action: "leave" })}>Levantarse</button>
                 </>
               )}
               {room.isHost && (
-                <button className="primary" disabled={seatedCount < 2} onClick={() => act({ action: "start" })}>
+                <button className="primary" disabled={seatedCount < (room.mode === "classic" ? 2 : 4)} onClick={() => act({ action: "start" })}>
                   Empezar partida
                 </button>
               )}
@@ -423,6 +508,7 @@ export default function RoomClient({ id }: { id: string }) {
 
           {room.status === "playing" && you !== null && game?.alive[you] && (
             <div className="controls">
+              {game && canClaimVictory(game, you) && <button onClick={() => act({action:"claim"})}>Reclamar victoria</button>}
               <button onClick={() => act({ action: "resign" })}>Abandonar</button>
             </div>
           )}

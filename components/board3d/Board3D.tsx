@@ -25,6 +25,7 @@ import { VfxLib, type VfxHandle, type VfxName, type VfxOpts } from "./vfxModels"
 import type { ViewMode } from "../useBoardCamera";
 
 export interface Board3DProps {
+  arrow?: {from: Sq; to: Sq};
   board: Board;
   lastMove: { from: Sq; to: Sq } | null;
   turn: Player;
@@ -57,6 +58,7 @@ const HOME_ANGLE = [0, -Math.PI / 2, Math.PI, Math.PI / 2];
 
 type Tween = { t: number; dur: number; step: (k: number) => void; done?: () => void; real?: boolean };
 interface PieceObj {
+  dead?: boolean;
   root: THREE.Group;
   o: Player;
   t: string;
@@ -300,10 +302,15 @@ export default function Board3D(props: Board3DProps) {
     const baseMat = new THREE.MeshPhysicalMaterial({ color: 0x17121c, metalness: 0.7, roughness: 0.28, clearcoat: 1, clearcoatRoughness: 0.05 });
     const templates = new Map<string, THREE.Object3D>();
     const pieces = new Map<number, PieceObj>();
+    const tmpArrowDirection = new THREE.Vector3();
+    const teamArrow = new THREE.ArrowHelper();
+    teamArrow.setColor(0xffcc55);
+    teamArrow.visible = false;
+    scene.add(teamArrow);
     const pieceLayer = new THREE.Group();
     scene.add(pieceLayer);
 
-    function makePiece(o: Player, t: string): PieceObj {
+    function makePiece(o: Player, t: string, dead?: boolean): PieceObj {
       const root = new THREE.Group();
       const tpl = templates.get(t);
       if (tpl) {
@@ -314,7 +321,7 @@ export default function Board3D(props: Board3DProps) {
           const mesh = ch as THREE.Mesh;
           if (!mesh.isMesh) return;
           const name = (Array.isArray(mesh.material) ? mesh.material[0] : mesh.material)?.name ?? "";
-          mesh.material = name.startsWith("base") ? baseMat : bodyMats[o];
+          mesh.material = dead || name.startsWith("base") ? baseMat : bodyMats[o];
           mesh.castShadow = true;
           mesh.receiveShadow = true;
         });
@@ -324,7 +331,7 @@ export default function Board3D(props: Board3DProps) {
         root.add(m);
       }
       root.userData = { o, t };
-      return { root, o, t };
+      return { root, o, t, dead };
     }
 
     // ---------- Animaciones ----------
@@ -364,7 +371,7 @@ export default function Board3D(props: Board3DProps) {
       b.forEach((row, r) =>
         row.forEach((p, c) => {
           if (!p) return;
-          const obj = makePiece(p.o, p.t);
+          const obj = makePiece(p.o, p.t, p.dead);
           obj.root.position.set(wx(c), SQ_TOP, wz(r));
           pieceLayer.add(obj.root);
           pieces.set(r * SIZE + c, obj);
@@ -431,12 +438,12 @@ export default function Board3D(props: Board3DProps) {
           const k = r * SIZE + c;
           if (next.has(k)) return;
           const cur = pieces.get(k);
-          if (cur && cur.o === p.o && cur.t === p.t) {
+          if (cur && cur.o === p.o && cur.t === p.t && cur.dead === p.dead) {
             next.set(k, cur);
             pieces.delete(k);
             return;
           }
-          const obj = makePiece(p.o, p.t);
+          const obj = makePiece(p.o, p.t, p.dead);
           obj.root.position.set(wx(c), SQ_TOP, wz(r));
           pieceLayer.add(obj.root);
           obj.root.scale.setScalar(0.01);
@@ -993,6 +1000,14 @@ export default function Board3D(props: Board3DProps) {
       sideLights.forEach((l, i) => (l.intensity += ((i === p.turn ? 40 : 10) - l.intensity) * Math.min(1, dt * 4)));
       paintCells(time);
       placeMarkers(time);
+      teamArrow.visible = !!p.arrow;
+      if (p.arrow) {
+        const {from,to} = p.arrow;
+        teamArrow.position.set(wx(from.c), SQ_TOP + 0.28, wz(from.r));
+        const direction = tmpArrowDirection.set(to.c-from.c, 0, to.r-from.r);
+        teamArrow.setLength(direction.length(), 0.55, 0.38);
+        teamArrow.setDirection(direction.normalize());
+      }
       updateTomes(dt, time, p.turn);
       updateCheckRings(p.checks, time);
       updateSelection(p.selected, p.turn);
@@ -1214,6 +1229,7 @@ export default function Board3D(props: Board3DProps) {
       el.removeEventListener("pointerup", onUp);
       el.removeEventListener("pointermove", onMove);
       el.removeEventListener("pointerleave", onLeave);
+      teamArrow.dispose();
       controls.dispose();
       pmrem.dispose();
       renderer.dispose();

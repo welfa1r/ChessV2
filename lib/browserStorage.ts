@@ -15,3 +15,16 @@ export function readStoredValue(storage: Storage, key: `chess-v2-${string}`): st
   }
   return previousValue;
 }
+
+export function getToken(): string {
+  try {
+    let t = readStoredValue(localStorage, "chess-v2-token");
+    if (!t) {
+      t = crypto.randomUUID();
+      localStorage.setItem("chess-v2-token", t);
+    }
+    return t;
+  } catch {
+    return (globalThis as { __t?: string }).__t ??= crypto.randomUUID();
+  }
+}

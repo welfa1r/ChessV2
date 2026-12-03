@@ -1136,3 +1136,11 @@ button:not(.sq):not(:disabled):active {
     left: 130%;
   }
 }
+
+.volumeControl { padding: .5rem; }
+.volumeControl summary { cursor: pointer; }
+.volumeControl label { display: grid; gap: .4rem; padding-block: .6rem; }
+.volumeControl input { accent-color: #e7bd66; width: 100%; }
+.board:has(.teamArrow) { position: relative; }
+.teamArrow { position: absolute; z-index: 4; height: 4px; background: #eeb447; transform-origin: left center; pointer-events: none; }
+.teamArrow::after { content: ""; position: absolute; right: 0; top: -4px; border-block: 6px solid transparent; border-left: 10px solid #eeb447; }

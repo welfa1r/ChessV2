@@ -37,9 +37,28 @@ export async function setRaw(key: string, value: string): Promise<void> {
   await redis(["SET", key, value, "EX", TTL_SECONDS]);
 }
 
+export async function insertRaw(key: string, value: string): Promise<boolean> {
+  if (usingRedis) return await redis(["SET", key, value, "NX", "EX", TTL_SECONDS]) === "OK";
+  if (memory.has(key)) return false;
+  memory.set(key, value);
+  return true;
+}
+
+const localLocks = new Map<string, Promise<void>>();
+
 // Bloqueo sencillo para que dos jugadas simultáneas no se pisen.
 export async function withLock<T>(key: string, fn: () => Promise<T>): Promise<T> {
-  if (!usingRedis) return fn();
+  if (!usingRedis) {
+    const previous = localLocks.get(key) ?? Promise.resolve();
+    const run = previous.then(fn);
+    const done = run.then(() => {}, () => {});
+    localLocks.set(key, done);
+    try {
+      return await run;
+    } finally {
+      if (localLocks.get(key) === done) localLocks.delete(key);
+    }
+  }
   const lockKey = `lock:${key}`;
   for (let i = 0; i < 20; i++) {
     const ok = await redis(["SET", lockKey, "1", "NX", "PX", 3000]);

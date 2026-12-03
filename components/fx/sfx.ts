@@ -3,8 +3,19 @@ import { readStoredValue } from "@/lib/browserStorage";
 
 let ctx: AudioContext | null = null;
 let muted = false;
+let level = 1;
+let master: GainNode | null = null;
+export const getVolume = () => level;
+export function setVolume(value: number) {
+  level = Math.max(0, Math.min(1, value));
+  if (master) master.gain.value = muted ? 0 : level;
+  try { localStorage.setItem("chess-v2-volume", String(level)); } catch {}
+  window.dispatchEvent(new Event("chess-v2-volume"));
+}
 
 try {
+  const stored = Number(localStorage.getItem("chess-v2-volume") ?? 1);
+  if (Number.isFinite(stored)) level = Math.min(1, Math.max(0, stored));
   muted = typeof localStorage !== "undefined" && readStoredValue(localStorage, "chess-v2-muted") === "1";
 } catch {}
 
@@ -14,6 +25,7 @@ export function isMuted(): boolean {
 
 export function setMuted(v: boolean): void {
   muted = v;
+  if (master) master.gain.value = v ? 0 : level;
   try {
     localStorage.setItem("chess-v2-muted", v ? "1" : "0");
   } catch {}
@@ -26,7 +38,12 @@ export function unlockAudio(): void {
   if (typeof window === "undefined") return;
   const AC = window.AudioContext || (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
   if (!AC) return;
-  ctx ??= new AC();
+  if (!ctx) {
+    ctx = new AC();
+    master = ctx.createGain();
+    master.gain.value = muted ? 0 : level;
+    master.connect(ctx.destination);
+  }
   if (ctx.state === "suspended") ctx.resume().catch(() => {});
 }
 
@@ -53,7 +70,7 @@ function tone(
   gain.gain.setValueAtTime(0.0001, t0);
   gain.gain.exponentialRampToValueAtTime(vol, t0 + 0.01);
   gain.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
-  osc.connect(gain).connect(a.destination);
+  osc.connect(gain).connect(master!);
   osc.start(t0);
   osc.stop(t0 + dur + 0.05);
 }
@@ -73,7 +90,7 @@ function noise(start: number, dur: number, vol = 0.25, filterFreq = 1800): void 
   filter.frequency.value = filterFreq;
   const gain = a.createGain();
   gain.gain.value = vol;
-  src.connect(filter).connect(gain).connect(a.destination);
+  src.connect(filter).connect(gain).connect(master!);
   src.start(t0);
 }
 

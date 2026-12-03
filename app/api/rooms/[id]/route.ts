@@ -1,6 +1,8 @@
-import { Move } from "@/lib/chess4";
+import { type Move, type Sq } from "@/lib/chess4";
 import {
   RoomError,
+  claimVictory,
+  sendTeamNote,
   joinRoom,
   leaveSeat,
   loadRoom,
@@ -23,16 +25,20 @@ export async function GET(req: Request, { params }: Ctx) {
   const { id } = await params;
   const room = await loadRoom(id);
   if (!room) return Response.json({ error: "La sala no existe o ha caducado." }, { status: 404 });
-  return Response.json(toPublic(room, tokenOf(req)), { headers: { "Cache-Control": "no-store" } });
+  const headers = { "Cache-Control": "no-store" };
+  const since = new URL(req.url).searchParams.get("since");
+  if (since === String(room.version)) return new Response(null, { status: 204, headers });
+  return Response.json(toPublic(room, tokenOf(req)), { headers });
 }
 
 type Body =
   | { action: "join"; name: string; seat?: number }
+  | { action: "team"; text: string; arrow?: { from: Sq; to: Sq } }
   | { action: "leave" }
   | { action: "start" }
   | { action: "move"; move: Move }
   | { action: "resign" }
-  | { action: "rematch" };
+  | { action: "rematch" | "claim" };
 
 export async function POST(req: Request, { params }: Ctx) {
   const { id } = await params;
@@ -43,7 +49,7 @@ export async function POST(req: Request, { params }: Ctx) {
     let room;
     switch (body.action) {
       case "join":
-        room = await joinRoom(id, token, String(body.name ?? ""), body.seat);
+        room = await joinRoom(id, token, body.name, body.seat);
         break;
       case "leave":
         room = await leaveSeat(id, token);
@@ -56,6 +62,12 @@ export async function POST(req: Request, { params }: Ctx) {
         break;
       case "resign":
         room = await resignGame(id, token);
+        break;
+      case "team":
+        room = await sendTeamNote(id, token, body.text, body.arrow);
+        break;
+      case "claim":
+        room = await claimVictory(id, token);
         break;
       case "rematch":
         room = await rematch(id, token);

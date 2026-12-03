@@ -2,6 +2,8 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
   type Board,
+  canClaimVictory,
+  claimPoints,
   SIZE,
   findKing,
   initialBoard,
@@ -202,4 +204,85 @@ test("rechaza coordenadas fraccionarias y coronaciones fuera de la octava fila",
   const g = newGame(ALL);
   assert.equal(makeMove(g, 0, { from: { r: 12.5, c: 5 }, to: { r: 11, c: 5 } }).ok, false);
   assert.equal(makeMove(g, 0, { from: { r: 12, c: 5 }, to: { r: 11, c: 5 }, promo: "Q" }).ok, false);
+});
+
+test("en equipos un aliado no amenaza al rey ni puede ser capturado", () => {
+  const g = kingsOnly();
+  g.mode = "teams";
+  g.board[10][7] = { o: 2, t: "R" };
+  g.board[11][6] = { o: 0, t: "B" };
+  const bishop = { r: 11, c: 6 };
+  assert.equal(makeMove(g, 0, { from: bishop, to: { r: 10, c: 7 } }).ok, false);
+  assert.ok(makeMove(g, 0, { from: bishop, to: { r: 10, c: 5 } }).ok);
+  assert.deepEqual(resign(g, 2).outcome?.winners, [1, 3]);
+});
+
+test("en equipos se puede elegir caballo en la undécima y en FFA la dama coronada vale un punto", () => {
+  const g = kingsOnly();
+  g.mode = "teams";
+  g.board[4][4] = { o: 0, t: "P" };
+  assert.equal(play(g, { from:{r:4,c:4}, to:{r:3,c:4}, promo:"N" }).board[3][4]?.t,"N");
+  g.mode = "ffa";
+  g.scores = [0,0,0,0];
+  g.board[7][4] = { o:0,t:"P" };
+  g.board[6][2] = { o:1,t:"R" };
+  const next = play(g,{from:{r:7,c:4},to:{r:6,c:4}});
+  assert.equal(next.board[6][4]?.promoted,true);
+  assert.equal(play(next,{from:{r:6,c:2},to:{r:6,c:4}}).scores?.[1],1);
+  next.board[6][4]!.dead=true;
+  assert.equal(play(next,{from:{r:6,c:2},to:{r:6,c:4}}).scores?.[1],0);
+});
+
+test("FFA mantiene el ejército inactivo y los puntos pueden ganar desde un puesto eliminado", () => {
+  let g = newGame(ALL, "ffa");
+  g.scores = [65,0,0,0];
+  g = resign(g, 0);
+  assert.equal(g.board[12][5]?.dead,true);
+  assert.equal(g.board[13][7]?.dead,undefined);
+  g = resign(g,1);
+  g = resign(g,2);
+  assert.deepEqual(g.outcome?.winners,[0]);
+  assert.equal(g.scores?.[3],60);
+});
+
+test("una tercera posición idéntica termina en tablas para ambos equipos", () => {
+  let g = newGame(ALL, "teams");
+  for (let cycle = 0; cycle < 2; cycle++) {
+    for (const returning of [false,true]) {
+      for (const p of [0,1,2,3] as Player[]) {
+        const home = rotateCW({r:13,c:4},p);
+        const away = rotateCW({r:11,c:5},p);
+        g = play(g, {from:returning ? away : home, to:returning ? home : away});
+      }
+    }
+  }
+  assert.deepEqual(g.outcome,{winners:[],reason:"Triple repetición"});
+});
+
+test("en FFA el mate al llegar el turno suma veinte y las piezas inactivas siguen bloqueando", () => {
+  const g = kingsOnly();
+  g.mode = "ffa";
+  g.turn = 3;
+  g.scores = [0,0,0,0];
+  for (const c of [6,7,8]) g.board[12][c] = { o:0,t:"P" };
+  g.board[5][3] = { o:3,t:"R" };
+  const after = play(g,{from:{r:5,c:3},to:{r:13,c:3}});
+  assert.equal(after.alive[0],false);
+  assert.equal(after.scores?.[3],20);
+  assert.equal(after.board[12][7]?.dead,true);
+  g.mode="teams";
+  const team = play(g,{from:{r:5,c:3},to:{r:13,c:3}});
+  assert.deepEqual(team.outcome?.winners,[1,3]);
+});
+
+test("reclamar con dos jugadores exige más de veinte puntos y puntúa al rival", () => {
+  const g = newGame(ALL, "ffa");
+  g.alive = [true,false,true,false];
+  g.scores = [20,1,0,0];
+  assert.equal(canClaimVictory(g,0),false);
+  g.scores[0]++;
+  const result = claimPoints(g,0);
+  assert.deepEqual(result.scores,[21,1,20,0]);
+  assert.deepEqual(result.outcome?.winners,[0]);
+  assert.deepEqual(g.scores,[21,1,0,0]);
 });

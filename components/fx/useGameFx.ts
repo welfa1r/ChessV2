@@ -130,7 +130,7 @@ export function useGameFx(room: PublicRoom | null): GameFx & { inject: FxInject 
 
     // Jaques nuevos.
     const checked = ([0, 1, 2, 3] as Player[]).filter(
-      (p) => g1.alive[p] && inCheck(g1.board, p, g1.alive) && !(g0.alive[p] && inCheck(g0.board, p, g0.alive)),
+      (p) => g1.alive[p] && inCheck(g1.board, p, g1.alive, g1.mode) && !(g0.alive[p] && inCheck(g0.board, p, g0.alive, g0.mode)),
     );
     if (checked.length) {
       setTimeout(sfx.check, 150);
@@ -179,7 +179,7 @@ export function useGameFx(room: PublicRoom | null): GameFx & { inject: FxInject 
         color: PLAYER_COLORS[g1.winner],
         kind: "win",
       };
-    } else if (g1.winner === null && room.you !== null && g1.turn === room.you && g0.turn !== room.you) {
+    } else if (!g1.outcome && g1.winner === null && room.you !== null && g1.turn === room.you && g0.turn !== room.you) {
       setTimeout(sfx.yourTurn, 450);
     }
 

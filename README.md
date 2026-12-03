@@ -6,19 +6,21 @@ Hecho con **Next.js 16 + TypeScript**, listo para desplegar en **Vercel**.
 
 ## Cómo se juega
 
-- Tablero en cruz de 14×14 (160 casillas). Cada jugador empieza en un lado.
-- Turnos en sentido horario: Rojo → Azul → Amarillo → Verde.
-- El rey puede enrocar por ambos lados con una torre original si ninguno de los dos se ha movido. Las casillas intermedias deben estar libres y el rey no puede estar en jaque, pasar por jaque ni acabar en jaque.
-- Si un peón avanza dos casillas, un peón rival puede capturarlo al paso moviéndose en diagonal a la casilla que saltó, si sigue vacía. En esta modalidad cada rival tiene la oportunidad en su turno, hasta que vuelva a tocarle al dueño del peón.
-- Los peones avanzan hacia el lado contrario y, al llegar a la fila central (la 8ª desde su lado), coronan: el jugador elige dama, torre, alfil o caballo.
-- No puedes hacer una jugada que deje a tu rey en jaque.
-- Jaque mate o ahogado en tu turno: quedas eliminado y tus piezas desaparecen.
-- Si alguien te captura el rey antes de tu turno, también quedas eliminado.
-- Gana el último jugador que quede. Esta modalidad de eliminación conserva la promoción en la octava fila del [ajedrez a cuatro de Chess.com](https://support.chess.com/en/articles/8614233-4-player-chess-4pc) y prescinde de su sistema de puntos.
-- El anfitrión (el primero que se sienta) puede empezar con 2, 3 o 4 jugadores. Los puestos vacíos no juegan.
+El anfitrión introduce su nombre y crea una sala con un código de seis caracteres (mayúsculas y números). Los invitados introducen el código y su nombre. El anfitrión elige modalidad y ritmo antes de abrir la sala. El reloj corre durante el turno del jugador.
+
+| Modalidad | Jugadores | Resultado |
+| --- | --- | --- |
+| Individual por puntos (FFA) | 4 | Gana la puntuación máxima, incluso si el jugador quedó eliminado. Puede haber un empate a puntos. |
+| Equipos | 4 | Rojo y amarillo contra azul y verde. El mate, abandono o tiempo agotado de un miembro da la victoria al equipo rival. El ahogado da tablas. |
+| Eliminación | 2–4 | Las piezas eliminadas se retiran y gana el último jugador en pie. |
+
+Hay ritmos de 1, 3, 5 y 10 minutos sin bonificación, 15 minutos con 10 segundos de incremento y 1 minuto con 15 segundos de demora por turno. El incremento se abona al completar una jugada legal. La demora deja pasar esos segundos antes de descontar tiempo y no se acumula.
+
+El tablero en cruz tiene 160 casillas. Se juega en sentido horario y se admiten el enroque y la captura al paso. En FFA los peones coronan automáticamente a dama en octava. En equipos, la coronación es en undécima y se puede elegir pieza. Los equipos tienen un canal y flechas privados. El detalle de puntuación y adjudicación está en [Juego y reglas](ObsidianChessV2/Juego%20y%20reglas.md).
 
 ## Menú, sonido y voces
 
+- El control Volumen del menú y de la sala ajusta música, voces y efectos y recuerda el nivel en el navegador.
 - La portada (`app/page.tsx`) tiene una intro animada: "Pulsa para entrar", título que cae con el locutor y después el menú. Se ve una vez por pestaña; luego entra directa al menú.
 - Efectos de sonido sintetizados en `components/fx/sfx.ts` y voces del locutor en `components/fx/voice.ts`.
 - Las voces son MP3 generados con ElevenLabs (voz "Rogelio") y están en `public/voices/`: `welcome`, `start`, `check`, `promote`, `eliminated`, `win`. Para cambiar una, sustituye el archivo con el mismo nombre.
@@ -86,6 +88,3 @@ lib/store.ts                 Redis (producción) o memoria (local)
   - `registry.ts`: lista `CINEMATICS` donde registrar cada animación y a qué evento responde (ahora vacía).
   - `CinematicLayer.tsx`: capa a pantalla completa que ya está enganchada a la sala y reproduce la cinemática que toque.
   - Recursos en `public/fx/`. Usar arte y sonido propios: inspirarse en el estilo, no copiar recursos del juego.
-
-- Sistema de puntos como en el modo "todos contra todos".
-- Reloj por jugador.
