@@ -30,6 +30,7 @@ import "./boardCamera.css";
 import PieceSprite from "./PieceSprite";
 import Board3D from "./board3d/Board3D";
 import TestPanel from "./TestPanel";
+import { addBot, getBots, removeBot, useBots, type BotLevel } from "./bots";
 import SettingsButton from "./SettingsPanel";
 
 const POLL_MS = 1000;
@@ -57,6 +58,35 @@ export default function RoomClient({ id }: { id: string }) {
   const [pendingPromo, setPendingPromo] = useState<Move | null>(null);
   const [muted, setMutedState] = useState(false);
   const fx = useGameFx(room);
+  // Bots: el anfitrión los sienta y su navegador juega por ellos (components/bots.ts).
+  useBots(room);
+  const [botLevel, setBotLevel] = useState<BotLevel>("normal");
+  const [botBusy, setBotBusy] = useState(false);
+  async function fillWithBots() {
+    if (!room) return;
+    setBotBusy(true);
+    try {
+      for (let i = 0; i < 4; i++) if (!room.seats[i]) await addBot(room.id, i as Player, botLevel);
+      await refresh();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "No se pudo añadir el bot.");
+    } finally {
+      setBotBusy(false);
+    }
+  }
+  async function oneBot(seat: Player, add: boolean) {
+    if (!room) return;
+    setBotBusy(true);
+    try {
+      if (add) await addBot(room.id, seat, botLevel);
+      else await removeBot(room.id, seat);
+      await refresh();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "No se pudo cambiar el bot.");
+    } finally {
+      setBotBusy(false);
+    }
+  }
   const camera = useBoardCamera();
   // Tablero 3D (WebGL). Si el navegador no puede, o con ?plano en la URL, se usa el tablero plano.
   const [use3D, setUse3D] = useState(true);
@@ -228,6 +258,21 @@ export default function RoomClient({ id }: { id: string }) {
                       <button className="primary inviteStart" disabled={seatedCount < 2} onClick={() => act({ action: "start" })}>
                         ⚔ Empezar partida {seatedCount < 2 ? "(falta 1 jugador)" : `(${seatedCount} jugadores)`}
                       </button>
+                    )}
+                    {room.isHost && you !== null && seatedCount < 4 && (
+                      <div className="botBox">
+                        <span>¿Sin amigos a mano? Juega contra bots:</span>
+                        <div className="botLevel" role="radiogroup" aria-label="Dificultad de los bots">
+                          {(["facil", "normal"] as BotLevel[]).map((l) => (
+                            <button key={l} role="radio" aria-checked={botLevel === l} className={botLevel === l ? "on" : ""} onClick={() => setBotLevel(l)}>
+                              {l === "facil" ? "Fácil" : "Normal"}
+                            </button>
+                          ))}
+                        </div>
+                        <button className="botFill" disabled={botBusy} onClick={fillWithBots}>
+                          🤖 Llenar con bots ({4 - seatedCount})
+                        </button>
+                      </div>
                     )}
                     <p className="inviteHint">
                       {you === null
@@ -439,6 +484,17 @@ export default function RoomClient({ id }: { id: string }) {
                   <span className="seatColor">{PLAYER_NAMES[i]}</span>
                   {!s && you === null && room.status === "lobby" && (
                     <button onClick={() => act({ action: "join", name: name || "Jugador", seat: i })}>Sentarse</button>
+                  )}
+                  {/* El anfitrión puede poner o quitar un bot en cada color mientras espera */}
+                  {room.isHost && you !== null && room.status === "lobby" && !s && (
+                    <button className="seatBot" disabled={botBusy} title="Poner un bot en este color" onClick={() => oneBot(i as Player, true)}>
+                      🤖 Bot
+                    </button>
+                  )}
+                  {room.isHost && room.status === "lobby" && s && getBots(room.id)[i as Player] && (
+                    <button className="seatBot" disabled={botBusy} title="Quitar el bot" onClick={() => oneBot(i as Player, false)}>
+                      ✕
+                    </button>
                   )}
                 </li>
               );
