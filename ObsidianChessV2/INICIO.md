@@ -1,4 +1,4 @@
-# ChessV2
+# Chess V2
 
 Ajedrez online para jugar con amigos. Esta nota es el punto de entrada para entender el juego, organizar el trabajo y retomar el desarrollo.
 

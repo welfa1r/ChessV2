@@ -1,4 +1,4 @@
-# ChessV2
+# Chess V2
 
 Ajedrez para **4 jugadores en línea**. Se crea una sala, se comparte el enlace y cada persona elige color: Rojo, Azul, Amarillo o Verde.
 

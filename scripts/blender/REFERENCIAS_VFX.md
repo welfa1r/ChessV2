@@ -1,7 +1,7 @@
 # Desglose de las referencias de efectos (solo estudio)
 
 Las referencias son fotogramas de un juego con copyright (Master Duel). Están en `REFERECIAS/`, que **no se sube al repo**.
-De ellas solo tomamos ritmo, paleta y orden de las capas. Todo el arte de Chess 2 (piezas, anillo, rayos, esquirlas, grietas, textos) es propio y se genera con los scripts de esta carpeta.
+De ellas solo tomamos ritmo, paleta y orden de las capas. Todo el arte de Chess V2 (piezas, anillo, rayos, esquirlas, grietas, textos) es propio y se genera con los scripts de esta carpeta.
 
 ## Referencia 1: aparición de Ra (`00_Ra_MASTER_60fps_recorte/frames`, 60 fps)
 
@@ -33,7 +33,7 @@ Mismo esquema que Ra, con un **plano previo a pantalla completa** de la criatura
 5. **Secuela** que deja marca (grietas) para que el golpe se recuerde.
 6. **Cámara**: fija; el impacto se vende con flash y temblor, no con cortes.
 
-## Cómo lo trasladamos a Chess 2
+## Cómo lo trasladamos a Chess V2
 
 | Cinemática | Evento | Fases |
 |---|---|---|

@@ -1,10 +1,11 @@
+import { readStoredValue } from "@/lib/browserStorage";
 // Efectos de sonido sintetizados con Web Audio (sin archivos de audio).
 
 let ctx: AudioContext | null = null;
 let muted = false;
 
 try {
-  muted = typeof localStorage !== "undefined" && localStorage.getItem("chess2-muted") === "1";
+  muted = typeof localStorage !== "undefined" && readStoredValue(localStorage, "chess-v2-muted") === "1";
 } catch {}
 
 export function isMuted(): boolean {
@@ -14,10 +15,10 @@ export function isMuted(): boolean {
 export function setMuted(v: boolean): void {
   muted = v;
   try {
-    localStorage.setItem("chess2-muted", v ? "1" : "0");
+    localStorage.setItem("chess-v2-muted", v ? "1" : "0");
   } catch {}
   // Avisa a la música de fondo (components/fx/music.ts) para que se silencie también.
-  if (typeof window !== "undefined") window.dispatchEvent(new CustomEvent("chess2-mute", { detail: v }));
+  if (typeof window !== "undefined") window.dispatchEvent(new CustomEvent("chess-v2-mute", { detail: v }));
 }
 
 // Los navegadores solo dejan sonar audio después de un clic: llamar en el primer gesto.

@@ -2,6 +2,10 @@
 
 [[INICIO|Volver a Inicio]]
 
+## Nombre del juego · 3 de diciembre de 2026
+
+El nombre del juego es **Chess V2** en la portada, la pestaña del navegador, las salas y la documentación. Al abrir el juego, el navegador recupera el asiento y las preferencias guardadas con el nombre anterior. Se verificaron la migración del token de jugador, el título de la portada local y los tipos de TypeScript.
+
 ## Última sesión de reglas · 3 de diciembre de 2026
 
 Jordi se encarga del backend. La rama de trabajo del backend es `feature/backend`. Incluye el frontend que sirve de base para probar las reglas en el tablero. Se añadió el enroque desde los cuatro lados y la captura al paso durante la vuelta de turnos. Consulta [[Juego y reglas]] para el comportamiento y [[Funciones]] para el código.

@@ -2,7 +2,7 @@
 // - Dos pistas: "menu" y "game". Al cambiar de una a otra hay un fundido cruzado de 1,5 s.
 // - Cada pista se repite sin corte: 2 s antes del final arranca otra copia y se funden.
 // - Volumen bajo (0,22) y "ducking": baja un 60 % mientras habla el locutor o hay una cinemática.
-// - Respeta el botón de silencio (isMuted / evento "chess2-mute" de sfx.ts).
+// - Respeta el botón de silencio (isMuted / evento "chess-v2-mute" de sfx.ts).
 // - Los navegadores no dejan sonar audio hasta el primer gesto: arranca con unlockMusic().
 
 import { isMuted } from "./sfx";
@@ -134,5 +134,5 @@ if (typeof window !== "undefined") {
       duck: +duck.toFixed(2),
       playing: voices.map((v) => ({ track: v.track, gain: +v.gain.toFixed(2), volume: +v.el.volume.toFixed(3), paused: v.el.paused, t: +v.el.currentTime.toFixed(1) })),
     });
-  window.addEventListener("chess2-mute", (e) => setMusicMuted((e as CustomEvent<boolean>).detail));
+  window.addEventListener("chess-v2-mute", (e) => setMusicMuted((e as CustomEvent<boolean>).detail));
 }

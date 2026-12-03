@@ -1,5 +1,6 @@
 "use client";
 
+import { readStoredValue } from "@/lib/browserStorage";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Move,
@@ -32,10 +33,10 @@ const POLL_MS = 1000;
 
 function getToken(): string {
   try {
-    let t = localStorage.getItem("chess2-token");
+    let t = readStoredValue(localStorage, "chess-v2-token");
     if (!t) {
       t = crypto.randomUUID();
-      localStorage.setItem("chess2-token", t);
+      localStorage.setItem("chess-v2-token", t);
     }
     return t;
   } catch {
@@ -91,7 +92,7 @@ export default function RoomClient({ id }: { id: string }) {
   useEffect(() => {
     setToken(getToken());
     try {
-      setName(localStorage.getItem("chess2-name") ?? "");
+      setName(readStoredValue(localStorage, "chess-v2-name") ?? "");
     } catch {}
   }, []);
 
@@ -162,7 +163,7 @@ export default function RoomClient({ id }: { id: string }) {
   if (error && !room) {
     return (
       <main className="home">
-        <h1>Chess 2</h1>
+        <h1>Chess V2</h1>
         <p className="error">{error}</p>
         <a href="/">Volver al inicio</a>
       </main>
@@ -186,7 +187,7 @@ export default function RoomClient({ id }: { id: string }) {
         }
       />
       <header className="bar">
-        <a href="/" className="logo">Chess 2</a>
+        <a href="/" className="logo">Chess V2</a>
         <span className="code">Sala {room.id}</span>
         <button
           className="mute"
@@ -398,7 +399,7 @@ export default function RoomClient({ id }: { id: string }) {
                 onChange={(e) => {
                   setName(e.target.value);
                   try {
-                    localStorage.setItem("chess2-name", e.target.value);
+                    localStorage.setItem("chess-v2-name", e.target.value);
                   } catch {}
                 }}
               />

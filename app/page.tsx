@@ -1,5 +1,6 @@
 "use client";
 
+import { readStoredValue } from "@/lib/browserStorage";
 import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import Starfield from "@/components/menu/Starfield";
@@ -29,7 +30,7 @@ export default function Home() {
     preloadVoices();
     // Si ya viste la intro en esta pestaña, vamos directos al menú.
     try {
-      if (sessionStorage.getItem("chess2-intro") === "1") setPhase("menu");
+      if (readStoredValue(sessionStorage, "chess-v2-intro") === "1") setPhase("menu");
     } catch {}
   }, []);
 
@@ -37,7 +38,7 @@ export default function Home() {
     unlockAudio();
     setPhase("intro");
     try {
-      sessionStorage.setItem("chess2-intro", "1");
+      sessionStorage.setItem("chess-v2-intro", "1");
     } catch {}
     sfx.start();
     // Narrador: "Cuatro reinos. Un solo trono. Solo uno quedará en pie." mientras llegan los ejércitos.
@@ -91,8 +92,8 @@ export default function Home() {
       {phase !== "gate" && (
         <section className="hero">
           <h1 className="title">
-            <span className="titleMain">CHESS</span>
-            <span className="titleTwo">2</span>
+            <span className="titleMain">Chess</span>{" "}
+            <span className="titleTwo">V2</span>
           </h1>
           <p className="tagline">
             <span>Cuatro reinos.</span> <span>Un solo trono.</span>
