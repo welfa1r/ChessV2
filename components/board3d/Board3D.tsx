@@ -22,6 +22,7 @@ import type { CinematicEvent } from "../fx/cinematics/types";
 import { Fx3D } from "./fx3d";
 import { GpuParticles, Shards, radialTexture, particleScale } from "./cine3d";
 import { QUALITY, getSettings, onSettings, type Quality } from "../settings";
+import { playPromotion } from "./promotion3d";
 import { VfxLib, type VfxHandle, type VfxName, type VfxOpts } from "./vfxModels";
 import type { ViewMode } from "../useBoardCamera";
 
@@ -556,7 +557,11 @@ export default function Board3D(props: Board3DProps) {
               const key = lm.to.r * SIZE + lm.to.c;
               if (pieces.get(key) === obj) pieces.set(key, np);
               obj = np;
-              tween(0.5, (k) => np.root.scale.setScalar(easeOutBack(k)));
+              // Si hay coronación en curso, la pieza nace dentro de su animación (promotion3d.ts)
+              if (promoPending.has(key)) {
+                promoPending.delete(key);
+                promoStart(key, np.root);
+              } else tween(0.5, (k) => np.root.scale.setScalar(easeOutBack(k)));
             }
           });
           next.set(toK, obj);
@@ -607,6 +612,8 @@ export default function Board3D(props: Board3DProps) {
     // ---------- Esquirlas pre-fracturadas en Blender (scripts/blender/fracture_pieces.py) ----------
     const shardTpl = new Map<string, { obj: THREE.Object3D; center: THREE.Vector3 }[]>();
     const pendingVictim = new Map<number, PieceObj>();
+    const promoPending = new Set<number>();
+    let promoStart: (key: number, root: THREE.Object3D) => void = () => {};
     const innerMat = (hex: string) =>
       new THREE.MeshStandardMaterial({ color: 0x220a04, emissive: new THREE.Color(hex).lerp(new THREE.Color(0xffd9a0), 0.45), emissiveIntensity: 6, roughness: 0.6, transparent: true });
 
@@ -1294,10 +1301,25 @@ export default function Board3D(props: Board3DProps) {
               });
             break;
           }
-          case "promotion":
-            if (e.to === "Q") ascension(pos(e.at), e.color);
-            else fx.later(0.35, () => fx.strike(pos(e.at), col));
+          case "promotion": {
+            const key = e.at.r * SIZE + e.at.c;
+            const go = (piece?: THREE.Object3D) =>
+              playPromotion(
+                { scene, fx, diveTo, slowMo, setTitle, vfx },
+                { at: pos(e.at), owner: e.by, to: e.to as "Q" | "R" | "B" | "N", hex: e.color, piece },
+              );
+            // Jugada real: esperamos a que el peón aterrice y cambie de modelo; en pruebas, ya.
+            const cur = pieces.get(key);
+            if (cur && cur.t === e.to) go(cur.root);
+            else if (cur) {
+              promoPending.add(key);
+              promoStart = (_k, root) => go(root);
+              setTimeout(() => {
+                if (promoPending.delete(key)) go();
+              }, 1500);
+            } else go();
             break;
+          }
           case "check": {
             const k = kingOf(e.target);
             if (k) {

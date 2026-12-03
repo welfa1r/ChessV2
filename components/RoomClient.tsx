@@ -194,7 +194,7 @@ export default function RoomClient({ id }: { id: string }) {
         delay={use3D && game ? 1300 : 0}
         // En 3D, la caída de dama/torre y la ascensión se hacen dentro del tablero (partículas, esquirlas, cámara)
         skip={(e) =>
-          use3D && !!game && ((e.kind === "capture" && (e.victim === "Q" || e.victim === "R")) || (e.kind === "promotion" && e.to === "Q") || e.kind === "eliminated" || e.kind === "win")
+          use3D && !!game && ((e.kind === "capture" && (e.victim === "Q" || e.victim === "R")) || e.kind === "promotion" || e.kind === "eliminated" || e.kind === "win")
         }
       />
       <header className="bar">
