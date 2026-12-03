@@ -1295,3 +1295,8 @@ button:not(.sq):not(:disabled):active {
   color: #a79e88;
   font-size: 14px;
 }
+.inviteStart {
+  margin-top: 6px;
+  font-size: 17px;
+  padding: 12px 22px;
+}

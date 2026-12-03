@@ -209,7 +209,19 @@ export default function Board3D(props: Board3DProps) {
     });
 
     // ---------- Tablero ----------
-    const frameMat = new THREE.MeshPhysicalMaterial({ color: 0x2b170d, roughness: 0.45, clearcoat: 0.9, clearcoatRoughness: 0.12 });
+    // Texturas horneadas en Blender (scripts/blender/bake_board_textures.py)
+    const texLoader = new THREE.TextureLoader();
+    const boardTex = (name: string, srgb = true, onLoad?: (t: THREE.Texture) => void) => {
+      const t = texLoader.load(`/textures/board/${name}.webp`, onLoad);
+      if (srgb) t.colorSpace = THREE.SRGBColorSpace;
+      t.anisotropy = 8;
+      return t;
+    };
+    const woodTex = boardTex("wood_frame");
+    woodTex.wrapS = woodTex.wrapT = THREE.RepeatWrapping;
+    woodTex.repeat.set(1 / 15.5, 1 / 15.5);
+    woodTex.offset.set(0.5, 0.5);
+    const frameMat = new THREE.MeshPhysicalMaterial({ color: 0xc8a890, map: woodTex, roughness: 0.42, clearcoat: 0.9, clearcoatRoughness: 0.1 });
     const frameGeo = new THREE.ExtrudeGeometry(crossShape(0.55), { depth: 0.9, bevelEnabled: true, bevelThickness: 0.12, bevelSize: 0.12, bevelSegments: 3, curveSegments: 1 });
     frameGeo.rotateX(-Math.PI / 2);
     frameGeo.translate(0, -0.9 - 0.12, 0); // la parte de arriba (con bisel) queda en y=0
@@ -247,16 +259,91 @@ export default function Board3D(props: Board3DProps) {
     }
     scene.add(glow);
 
+    // Filigrana dorada en los costados del marco: brilla con el color del turno
+    const filiTex = boardTex("filigree", false);
+    filiTex.wrapS = THREE.RepeatWrapping;
+    const filiMat = new THREE.MeshBasicMaterial({ color: 0xffd98a, alphaMap: filiTex, transparent: true, depthWrite: false, toneMapped: false, side: THREE.DoubleSide });
+    {
+      const sh = crossShape(0.67);
+      const pts = sh.getPoints();
+      const inside = (x: number, y: number) => {
+        let inn = false;
+        for (let i = 0, j = pts.length - 1; i < pts.length; j = i++) {
+          const a = pts[i], b = pts[j];
+          if (a.y > y !== b.y > y && x < ((b.x - a.x) * (y - a.y)) / (b.y - a.y) + a.x) inn = !inn;
+        }
+        return inn;
+      };
+      for (let i = 0; i < pts.length; i++) {
+        const a = pts[i], b = pts[(i + 1) % pts.length];
+        const len = a.distanceTo(b);
+        const t = filiTex.clone();
+        t.repeat.set(len / 4, 1);
+        t.needsUpdate = true;
+        const m = filiMat.clone();
+        m.alphaMap = t;
+        const band = new THREE.Mesh(new THREE.PlaneGeometry(len, 0.5), m);
+        const mx = (a.x + b.x) / 2, my = (a.y + b.y) / 2;
+        // normal hacia fuera del marco
+        let nx = -(b.y - a.y) / len, ny = (b.x - a.x) / len;
+        if (inside(mx + nx * 0.1, my + ny * 0.1)) { nx = -nx; ny = -ny; }
+        band.position.set(mx + nx * 0.012, -0.5, -(my + ny * 0.012));
+        band.rotation.y = Math.atan2(nx, -ny);
+        glow.add(band);
+      }
+    }
+
+    // Sello rúnico del trono (centro del tablero): gira despacio y se tiñe con el color del turno
+    const sigilMat = new THREE.MeshBasicMaterial({ color: 0xffffff, alphaMap: boardTex("sigil", false), transparent: true, opacity: 0.32, depthWrite: false, blending: THREE.AdditiveBlending, toneMapped: false });
+    const sigil = new THREE.Mesh(new THREE.PlaneGeometry(7.6, 7.6).rotateX(-Math.PI / 2), sigilMat);
+    sigil.position.y = SQ_TOP + 0.006;
+    sigil.renderOrder = 2;
+    scene.add(sigil);
+    let sigilKick = 0;
+
     // Casillas en relieve (instanciadas)
     const cells: Sq[] = [];
     for (let r = 0; r < SIZE; r++) for (let c = 0; c < SIZE; c++) if (onBoard(r, c)) cells.push({ r, c });
     const cellIndex = new Map(cells.map((s, i) => [s.r * SIZE + s.c, i]));
     const cellGeo = new THREE.BoxGeometry(0.97, 0.16, 0.97);
     cellGeo.translate(0, SQ_TOP - 0.08, 0);
-    const cellMat = new THREE.MeshPhysicalMaterial({ roughness: 0.3, clearcoat: 0.8, clearcoatRoughness: 0.08 });
+    const cellMat = new THREE.MeshPhysicalMaterial({ roughness: 0.22, clearcoat: 1, clearcoatRoughness: 0.06 });
     const cellMesh = new THREE.InstancedMesh(cellGeo, cellMat, cells.length);
     cellMesh.receiveShadow = true;
     const LIGHT = new THREE.Color(0xd8c6a0), DARK = new THREE.Color(0x5a3320);
+    // Mármol claro/oscuro horneado en Blender. Cada textura cubre el tablero entero (cada casilla tiene su veta).
+    // El color por instancia (selección, jaque, onda...) se aplica como tinte relativo al color base.
+    {
+      const parity = new Float32Array(cells.map((s) => ((s.r + s.c) % 2 ? 1 : 0)));
+      cellGeo.setAttribute("aDark", new THREE.InstancedBufferAttribute(parity, 1));
+      const uniforms = {
+        uMarbleL: { value: boardTex("marble_light") },
+        uMarbleD: { value: boardTex("marble_dark") },
+        uBaseL: { value: LIGHT.clone() },
+        uBaseD: { value: DARK.clone() },
+      };
+      cellMat.onBeforeCompile = (sh) => {
+        Object.assign(sh.uniforms, uniforms);
+        sh.vertexShader = sh.vertexShader
+          .replace("#include <common>", "#include <common>\nattribute float aDark; varying float vDark; varying vec2 vBoardUV;")
+          .replace(
+            "#include <begin_vertex>",
+            "#include <begin_vertex>\nvDark = aDark;\nvec4 bwp = modelMatrix * instanceMatrix * vec4(position, 1.0);\nvBoardUV = (bwp.xz + 7.0) / 14.0;",
+          );
+        sh.fragmentShader = sh.fragmentShader
+          .replace("#include <common>", "#include <common>\nuniform sampler2D uMarbleL; uniform sampler2D uMarbleD; uniform vec3 uBaseL; uniform vec3 uBaseD; varying float vDark; varying vec2 vBoardUV;")
+          .replace(
+            "#include <color_fragment>",
+            `vec3 marble = mix(texture2D(uMarbleL, vBoardUV).rgb, texture2D(uMarbleD, vBoardUV).rgb, vDark);
+            #if defined( USE_INSTANCING_COLOR ) || defined( USE_COLOR )
+              vec3 baseC = mix(uBaseL, uBaseD, vDark);
+              diffuseColor.rgb *= marble * mix(vec3(0.66, 0.6, 0.52), vec3(0.72, 0.66, 0.62), vDark) * (vColor.rgb / max(baseC, vec3(0.02)));
+            #else
+              diffuseColor.rgb *= marble;
+            #endif`,
+          );
+      };
+    }
     const m4 = new THREE.Matrix4();
     cells.forEach((s, i) => {
       m4.makeTranslation(wx(s.c), 0, wz(s.r));
@@ -443,6 +530,7 @@ export default function Board3D(props: Board3DProps) {
         }
         if (mover && now) {
           pieces.delete(fromK);
+          fx.later(0.3, () => addRipple(wx(lm.to.c), wz(lm.to.r), PLAYER_COLORS[mover.o]));
           let obj = mover;
           const sx = wx(lm.from.c), sz = wz(lm.from.r), ex = wx(lm.to.c), ez = wz(lm.to.r);
           const dist = Math.hypot(ex - sx, ez - sz);
@@ -974,10 +1062,24 @@ export default function Board3D(props: Board3DProps) {
     // ---------- Colores de casillas (selección, última jugada, jaque, hover) ----------
     const SEL = new THREE.Color(0x5aa0ff), LAST = new THREE.Color(0xf2c94c), CHECK = new THREE.Color(0xff3030), HOVER = new THREE.Color(0xffffff);
     const tmp = new THREE.Color();
+    // Ondas de luz que recorren las casillas (al mover una pieza y al cambiar de turno)
+    const ripples: { x: number; z: number; t0: number; col: THREE.Color; speed: number; amp: number }[] = [];
+    function addRipple(x: number, z: number, hex: string, speed = 9, amp = 0.55) {
+      ripples.push({ x, z, t0: timer.getElapsed(), col: new THREE.Color(hex), speed, amp });
+      if (ripples.length > 4) ripples.shift();
+    }
     function paintCells(time: number) {
       const p = propsRef.current;
+      for (let k = ripples.length - 1; k >= 0; k--) if (time - ripples[k].t0 > 2.2) ripples.splice(k, 1);
       cells.forEach((s, i) => {
         tmp.copy((s.r + s.c) % 2 ? DARK : LIGHT);
+        for (const rp of ripples) {
+          const age = time - rp.t0;
+          const d = Math.hypot(wx(s.c) - rp.x, wz(s.r) - rp.z);
+          const w = d - age * rp.speed;
+          const k = Math.exp(-w * w * 1.6) * Math.max(0, 1 - age / 2.2) * rp.amp;
+          if (k > 0.01) tmp.lerp(rp.col, k);
+        }
         const lm = p.lastMove;
         if (lm && ((lm.from.r === s.r && lm.from.c === s.c) || (lm.to.r === s.r && lm.to.c === s.c))) tmp.lerp(LAST, 0.45);
         if (p.selected && p.selected.r === s.r && p.selected.c === s.c) tmp.lerp(SEL, 0.65);
@@ -1005,6 +1107,7 @@ export default function Board3D(props: Board3DProps) {
     // ---------- Bucle de render (60 fps o lo que dé la pantalla) ----------
     const timer = new THREE.Timer();
     const turnCol = new THREE.Color();
+    let lastTurnSeen = -1;
     renderer.setAnimationLoop(() => {
       timer.update();
       const dt = Math.min(timer.getDelta(), DT_MAX);
@@ -1037,6 +1140,25 @@ export default function Board3D(props: Board3DProps) {
       // borde y luz del turno
       turnCol.set(PLAYER_COLORS[p.turn]);
       glowMat.color.copy(turnCol).multiplyScalar(1.4 + Math.sin(time * 3) * 0.4);
+      // cambio de turno: onda desde el trono hacia fuera con el color del nuevo turno, y el sello destella
+      if (p.turn !== lastTurnSeen) {
+        if (lastTurnSeen !== -1) {
+          addRipple(0, 0, PLAYER_COLORS[p.turn], 7, 0.3);
+          sigilKick = 1;
+        }
+        lastTurnSeen = p.turn;
+      }
+      sigilKick = Math.max(0, sigilKick - dt * 1.2);
+      sigil.rotation.y += dt * (0.06 + sigilKick * 0.8);
+      sigilMat.color.copy(turnCol).lerp(WARM, 0.35).multiplyScalar(1 + sigilKick * 1.5);
+      sigilMat.opacity = 0.26 + Math.sin(time * 1.3) * 0.06 + sigilKick * 0.35;
+      glow.children.forEach((o, gi) => {
+        const m = (o as THREE.Mesh).material as THREE.MeshBasicMaterial;
+        if (m.alphaMap) {
+          m.color.copy(turnCol).lerp(new THREE.Color(0xffd98a), 0.45).multiplyScalar(0.9 + Math.sin(time * 2.2 - gi * 0.5) * 0.35);
+          if (m.alphaMap.offset) m.alphaMap.offset.x = (time * 0.05) % 1;
+        }
+      });
       auraMat.color.lerp(turnCol, Math.min(1, dt * 3));
       auraMat.opacity = 0.32 + Math.sin(time * 1.5) * 0.06;
       sideLights.forEach((l, i) => (l.intensity += ((i === p.turn ? 40 : 10) - l.intensity) * Math.min(1, dt * 4)));

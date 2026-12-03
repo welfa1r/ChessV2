@@ -334,11 +334,16 @@ export default function RoomClient({ id }: { id: string }) {
                     </button>
                     <button onClick={() => navigator.clipboard?.writeText(room.id)}>Copiar código</button>
                   </div>
+                  {room.isHost && you !== null && (
+                    <button className="primary inviteStart" disabled={seatedCount < 2} onClick={() => act({ action: "start" })}>
+                      ⚔ Empezar partida {seatedCount < 2 ? "(falta 1 jugador)" : `(${seatedCount} jugadores)`}
+                    </button>
+                  )}
                   <p className="inviteHint">
                     {you === null
                       ? "Elige tu color en la lista de la derecha para sentarte."
                       : room.isHost
-                        ? "Cuando estéis al menos 2, pulsa «Empezar partida»."
+                        ? "Puedes empezar con 2, 3 o 4 jugadores."
                         : "Espera a que el anfitrión empiece la partida."}
                   </p>
                 </div>
